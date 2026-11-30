@@ -16,7 +16,7 @@ import { TableWrap } from "../components/table-wrap";
 import { VaultLink } from "../components/vault-link";
 import { compositionOptions } from "../hooks/use-composition-data";
 import { discoverOptions } from "../hooks/use-discover-data";
-import { chainLabel, formatPct, formatPercentagePoints, formatUsd } from "../lib/format";
+import { chainLabel, deltaArrow, formatPct, formatPercentagePoints, formatUsd } from "../lib/format";
 import {
   marketLabel,
   marketScope,
@@ -165,7 +165,9 @@ export function VaultResearchView() {
                     <td className="data-value numeric">{formatUsd(row.tvl_usd)}</td>
                     <td className="data-value numeric mobile-secondary-column">{formatPct(row.est_apy)}</td>
                     <td className="data-value numeric">{formatPct(row.realized_apy_30d)}</td>
-                    <td className={`data-value numeric ${(row.momentum_7d_30d ?? 0) >= 0 ? "text-positive" : "text-negative"}`}>{formatPercentagePoints(row.momentum_7d_30d)}</td>
+                    <td className={`data-value numeric${row.momentum_7d_30d ? row.momentum_7d_30d > 0 ? " text-positive" : " text-negative" : ""}`}>
+                      <span aria-hidden="true">{deltaArrow(row.momentum_7d_30d)} </span>{formatPercentagePoints(row.momentum_7d_30d)}
+                    </td>
                   </tr>
                 ))}</tbody>
               </table></TableWrap>

@@ -3,54 +3,7 @@
 import type { CSSProperties } from "react";
 import { useInViewOnce } from "./use-in-view-once";
 import { finiteValues, normalize, pickTrendStroke } from "./utils";
-import type { BarDatum, MeterSegmentDatum, TrendStripDatum } from "./types";
-
-export function BarList({
-  title,
-  items,
-  valueFormatter,
-  emptyText = "No data for this view.",
-}: {
-  title: string;
-  items: BarDatum[];
-  valueFormatter: (value: number | null | undefined) => string;
-  emptyText?: string;
-}) {
-  const { ref, isInView } = useInViewOnce<HTMLElement>();
-  const valid = items.filter((item) => item.value !== null && item.value !== undefined && Number.isFinite(item.value));
-  const max = valid.reduce((acc, item) => Math.max(acc, Number(item.value)), 0);
-
-  return (
-    <section ref={ref} className={`bar-panel ${isInView ? "is-in-view" : ""}`.trim()}>
-      <h3 className="panel-title">{title}</h3>
-      {valid.length === 0 ? (
-        <div className="panel-empty muted">{emptyText}</div>
-      ) : (
-        <ul className="bar-list">
-          {valid.map((item, index) => {
-            const value = Number(item.value);
-            const width = max > 0 ? Math.max(3, (value / max) * 100) : 0;
-            return (
-              <li key={item.id}>
-                <div className="bar-row-head">
-                  <span className="bar-label">{item.label}</span>
-                  <span className="bar-value">{valueFormatter(item.value)}</span>
-                </div>
-                <div className="bar-track">
-                  <div
-                    className="bar-fill"
-                    style={{ width: `${width}%`, "--bar-delay": `${Math.min(index, 8) * 0.012}s` } as CSSProperties}
-                  />
-                </div>
-                {item.note ? <p className="bar-note muted">{item.note}</p> : null}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
-  );
-}
+import type { MeterSegmentDatum, TrendStripDatum } from "./types";
 
 export function ShareMeter({
   title,

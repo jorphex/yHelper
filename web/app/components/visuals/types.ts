@@ -1,10 +1,3 @@
-export type BarDatum = {
-  id: string;
-  label: string;
-  value: number | null | undefined;
-  note?: string;
-};
-
 export type MeterSegmentDatum = {
   id: string;
   label: string;

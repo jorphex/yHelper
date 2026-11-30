@@ -358,7 +358,8 @@ class YlockerRewardCycle(ApiModel):
     native_week: int
     cycle_start: str
     cycle_end: str
-    status: Literal["finalized"] = Field(description="This locker week is complete.")
+    status: Literal["finalized"] = Field(description="This locker week has ended.")
+    history_complete: bool = Field(description="The index covers the full native locker week.")
     event_count: int = Field(description="Deposits in this locker week.")
     reward_shares_raw: str
     reward_shares: float = Field(description="yvcrvUSD-2 shares added to the locker.")
@@ -381,6 +382,7 @@ class YlockerReportingWeek(ApiModel):
     week_start: str
     week_end: str
     status: Literal["finalized", "awaiting_product_cycles"]
+    history_complete: bool = Field(description="The index covers the full calendar week for every requested locker.")
     digest_ready_at: str | None
     ready_for_digest: bool
     total_crvusd_at_deposit: float

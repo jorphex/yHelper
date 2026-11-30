@@ -6,6 +6,8 @@ import { useHomeData } from "./hooks/use-home-data";
 import { formatUsd, formatUtcDateTime } from "./lib/format";
 import { stakingAprRange } from "./lib/staking-apr";
 
+const rewardAmount = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+
 export default function HomePage() {
   const { data, isLoading } = useHomeData();
   const staking = data?.styfi;
@@ -16,9 +18,11 @@ export default function HomePage() {
   const activeDeposits = activeMarkets.every((row) => row.metrics?.deposits_usd != null)
     ? activeMarkets.reduce((sum, row) => sum + (row.metrics?.deposits_usd ?? 0), 0) : null;
   const rewards = data?.rewards;
-  const latestWeek = [...(rewards?.reporting_weeks ?? [])]
-    .filter((week) => week.status === "finalized")
-    .sort((a, b) => b.week_end.localeCompare(a.week_end))[0];
+  const completedWeeks = (rewards?.reporting_weeks ?? [])
+    .filter((week) => week.status === "finalized" && week.history_complete === true)
+    .sort((a, b) => a.week_end.localeCompare(b.week_end));
+  const latestWeek = completedWeeks.at(-1);
+  const maxWeeklyReward = Math.max(1, ...completedWeeks.map(week => week.total_crvusd_at_deposit));
   const date = (value: string) => new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
   return (
@@ -60,9 +64,22 @@ export default function HomePage() {
           <h2><Link href="/reports?view=lockers">Rewards & reports <span aria-hidden="true">↗</span></Link></h2>
           <p>Locker rewards and vault reports.</p>
           <div className="product-snapshot" aria-live="polite">
-            <span className="product-metric">{isLoading ? "Loading…" : latestWeek ? `${latestWeek.total_crvusd_at_deposit.toLocaleString("en-US", { maximumFractionDigits: 0 })} crvUSD` : "Follow rewards"}</span>
+            <span className="product-metric">{isLoading ? "Loading…" : latestWeek ? `${rewardAmount.format(latestWeek.total_crvusd_at_deposit)} crvUSD` : "Follow rewards"}</span>
             <span>{latestWeek ? `yCRV + yYB deposits · ${date(latestWeek.week_start)}–${date(latestWeek.week_end)} UTC` : isLoading ? "Completed weekly deposits" : "Weekly snapshot is unavailable"}</span>
             <span className="product-provenance">{latestWeek ? `Value at deposit · completed week${rewards?.freshness.status !== "fresh" ? " · updates delayed" : ""}` : "Browse reward history and vault accounting"}</span>
+            {completedWeeks.length >= 3 ? (
+              <figure className="product-reward-history" aria-live="off">
+                <ul className="product-reward-bars" role="list" aria-label="Completed weekly deposits in crvUSD, oldest first">
+                  {completedWeeks.map(week => {
+                    const label = `${date(week.week_start)}–${date(week.week_end)} UTC · ${rewardAmount.format(week.total_crvusd_at_deposit)} crvUSD`;
+                    return <li key={week.calendar_week} style={{ height: `${week.total_crvusd_at_deposit / maxWeeklyReward * 100}%` }}>
+                      <span className="sr-only">{label}</span>
+                    </li>;
+                  })}
+                </ul>
+                <figcaption>{completedWeeks.length}-week deposit history</figcaption>
+              </figure>
+            ) : null}
           </div>
           <div className="product-actions"><Link className="button button-primary" href="/reports?view=lockers">View locker rewards</Link><Link className="text-link" href="/reports?view=vaults">Vault reports →</Link></div>
         </article>

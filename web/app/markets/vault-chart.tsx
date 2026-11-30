@@ -84,11 +84,11 @@ export function VaultChart({ points, days, asset }: { points: VaultHistoryPoint[
   };
 
   return <figure className="vault-chart">
-    <div className="vault-chart-readout" aria-label="Selected daily observation">
+    <div className={`vault-chart-readout${selectedIndex >= 0 ? " has-selection" : ""}`} aria-label="Selected daily observation">
       <span className="vault-chart-date">{dateLabel(active.timestamp)} <span>UTC</span></span>
-      <span><span className="vault-chart-label apy-color">7d APY</span><strong>{formatPct(active.apy_7d)}</strong></span>
       <span><span className="vault-chart-label pps-color">PPS{asset ? ` · ${asset}` : ""}</span><strong>{shareLabel(active.pps)}</strong></span>
-      <span><span className="vault-chart-label">TVL</span><strong title={formatUsd(active.tvl_usd)}><span className="vault-tvl-full">{formatUsd(active.tvl_usd)}</span><span className="vault-tvl-compact">{formatUsdCompact(active.tvl_usd)}</span></strong></span>
+      <span className="vault-inspection-value"><span className="vault-chart-label apy-color">7d APY</span><strong>{formatPct(active.apy_7d)}</strong></span>
+      <span className="vault-inspection-value"><span className="vault-chart-label">TVL</span><strong title={formatUsd(active.tvl_usd)}><span className="vault-tvl-full">{formatUsd(active.tvl_usd)}</span><span className="vault-tvl-compact">{formatUsdCompact(active.tvl_usd)}</span></strong></span>
     </div>
     <div ref={container} className="vault-chart-interactive" role="slider" tabIndex={0}
       aria-label="Explore vault history" aria-valuemin={0} aria-valuemax={visible.length - 1} aria-valuenow={activeIndex}
@@ -123,7 +123,7 @@ export function VaultChart({ points, days, asset }: { points: VaultHistoryPoint[
             <text x={width - right - 4} y={y} textAnchor="end" className="vault-axis-tick">{hasPps ? (ppsMax - (ppsMax - ppsMin) * ratio).toFixed(ppsDigits) : "—"}</text>
           </g>;
         })}
-        {hasTvl ? [0, .5, 1].map(ratio => <text key={ratio} x={left + 4} y={bottom - ratio * tvlHeight - 6} className="vault-axis-tick">{formatUsdCompact(ratio * tvlMax)}</text>) : null}
+        {hasTvl ? [0, .5, 1].map(ratio => <text key={ratio} x={left + 4} y={bottom - ratio * tvlHeight - 6} className="vault-axis-tick vault-tvl-tick">{formatUsdCompact(ratio * tvlMax)}</text>) : null}
         {Array.from({ length: ticks }, (_, index) => {
           const ts = start + (end - start) * index / (ticks - 1);
           return <text key={index} x={x(ts)} y={bottom + 26} textAnchor={index === 0 ? "start" : index === ticks - 1 ? "end" : "middle"} className="vault-axis-tick">{dateLabel(ts)}</text>;

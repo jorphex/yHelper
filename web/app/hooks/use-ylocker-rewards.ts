@@ -24,6 +24,7 @@ export type YlockerRewardCycle = {
   cycle_start: string;
   cycle_end: string;
   status: "finalized";
+  history_complete?: boolean;
   event_count: number;
   reward_shares: number;
   value_crvusd_at_deposit: number;
@@ -35,6 +36,7 @@ export type YlockerReportingWeek = {
   week_start: string;
   week_end: string;
   status: "finalized" | "awaiting_product_cycles";
+  history_complete?: boolean;
   digest_ready_at: string | null;
   ready_for_digest: boolean;
   total_crvusd_at_deposit: number;

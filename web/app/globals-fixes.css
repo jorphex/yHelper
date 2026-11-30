@@ -448,14 +448,6 @@ table tbody a {
   box-shadow: none !important;
 }
 
-.bar-panel {
-  background: transparent !important;
-  border: 0 !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  padding: 0 !important;
-}
-
 .card { padding: 0 !important; }
 
 .card:hover,
@@ -577,10 +569,10 @@ table tbody .external-link-inline::after {
   height: 10px !important;
   margin-left: 5px !important;
   vertical-align: -1px !important;
-  background: currentColor !important;
+  background: var(--external-link-fill, currentColor) !important;
   opacity: 0.72 !important;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M7 1h4v4M11 1 6 6M9.5 6.5v4h-8v-8h4' fill='none' stroke='black' stroke-width='1.35' stroke-linecap='square' stroke-linejoin='miter'/%3E%3C/svg%3E") center/contain no-repeat !important;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M7 1h4v4M11 1 6 6M9.5 6.5v4h-8v-8h4' fill='none' stroke='black' stroke-width='1.35' stroke-linecap='square' stroke-linejoin='miter'/%3E%3C/svg%3E") center/contain no-repeat !important;
+  -webkit-mask: var(--external-link-icon) center/contain no-repeat !important;
+  mask: var(--external-link-icon) center/contain no-repeat !important;
 }
 
 /* Visualization layout and data marks. */
@@ -594,8 +586,6 @@ table tbody .external-link-inline::after {
 .cols-2 { gap: var(--space-6) !important; }
 
 .treemap-wrap { margin-top: var(--space-5); }
-
-.cols-responsive-2.section-lg > .bar-panel { padding-top: var(--space-5) !important; }
 
 .meter-legend { gap: var(--space-4) !important; }
 .meter-legend-item { display: block !important; }
@@ -707,8 +697,6 @@ table tbody .external-link-inline::after {
 .cols-responsive-2 + .section,
 .cols-2 + .section { margin-top: var(--space-12) !important; }
 
-.section > div:has(> .bar-panel) + .table-wrap { margin-top: var(--space-6) !important; }
-
 .section > .kpi-grid + div:has(.viz-panel) {
   border-top: 1px solid var(--preview-rule) !important;
   margin-top: var(--space-8) !important;
@@ -778,8 +766,7 @@ table tbody .external-link-inline::after {
   .section,
   .card,
   .viz-stack,
-  .viz-panel,
-  .bar-panel {
+  .viz-panel {
     min-width: 0 !important;
     max-width: 100% !important;
   }

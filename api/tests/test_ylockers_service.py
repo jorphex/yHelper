@@ -6,6 +6,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from app.config import YLOCKER_PRODUCTS
+from app.models import YlockerRewardsResponse
 from app.ylockers_service import WEEK_SECONDS, _build_response, ylocker_reward_cycle_response
 
 
@@ -29,8 +30,9 @@ class FakeCursor:
         if "ylocker_reward_sync_state" in self.query:
             return self.states
         if "ylocker_reward_events" in self.query:
-            products = set(self.params[0]) if isinstance(self.params, tuple) else set()
-            return [row for row in self.events if row["product"] in products]
+            assert isinstance(self.params, tuple)
+            products, earliest = self.params
+            return [row for row in self.events if row["product"] in products and row["block_time"] >= earliest]
         raise AssertionError(f"unexpected query: {self.query}")
 
 
@@ -41,7 +43,7 @@ def _state(product: str, start: datetime, *, observed: datetime = NOW, cursor: i
         "distributor_address": YLOCKER_PRODUCTS[product]["distributor"],
         "cursor": cursor,
         "observed_at": observed,
-        "payload": {"start_time": int(start.timestamp()), "status": "success"},
+        "payload": {"start_time": int(start.timestamp()), "indexed_from": int(start.timestamp()), "status": "success"},
         "updated_at": observed,
     }
 
@@ -155,6 +157,47 @@ class YlockerServiceTests(unittest.TestCase):
         self.assertEqual(week["status"], "finalized")
         self.assertTrue(week["ready_for_digest"])
 
+    def test_reporting_coverage_requires_a_full_week_from_each_locker(self) -> None:
+        self.states[0]["payload"]["indexed_from"] = int(YCRV_START.timestamp())
+        self.states[1]["payload"]["indexed_from"] = int(YYB_START.timestamp())
+        self.events = []
+        result = self._response(limit=8, include_events=False)
+        weeks = result["reporting_weeks"]
+        self.assertEqual([week["history_complete"] for week in weeks], [True] + [False] * 7)
+        self.assertTrue(YlockerRewardsResponse.model_validate(result).reporting_weeks[0].history_complete)
+        self.assertEqual(weeks[0]["total_crvusd_at_deposit"], 0)
+        self.assertEqual(weeks[1]["status"], "finalized")
+        self.assertEqual([week["ready_for_digest"] for week in weeks], [True] + [False] * 7)
+
+    def test_legacy_checkpoints_leave_week_coverage_unknown(self) -> None:
+        self.states[1]["payload"].pop("indexed_from")
+        weeks = self._response()["reporting_weeks"]
+        self.assertTrue(weeks)
+        self.assertTrue(all(not week["history_complete"] for week in weeks))
+        self.assertTrue(all(not week["ready_for_digest"] for week in weeks))
+
+    def test_delayed_reporting_query_keeps_events_in_the_oldest_covered_week(self) -> None:
+        native_start = datetime(2026, 7, 16, 11, tzinfo=UTC)
+        calendar_start = datetime(2026, 7, 23, tzinfo=UTC)
+        states = [_state(product, native_start, observed=NOW - timedelta(days=7)) for product in ("ycrv", "yyb")]
+        for state in states:
+            state["payload"]["indexed_from"] = int(calendar_start.timestamp())
+        event = _event(
+            "ycrv", start=native_start, week=0, block_time=calendar_start + timedelta(minutes=30),
+            shares_raw=10**18, pps_raw=10**18, block_number=9,
+        )
+        result = _build_response(
+            FakeCursor(states, [event]),
+            product_filter="all",
+            limit=2,
+            include_events=False,
+            now=NOW + timedelta(days=21),
+        )
+        week = result["reporting_weeks"][-1]
+        self.assertEqual(week["week_start"], "2026-07-23T00:00:00+00:00")
+        self.assertTrue(week["history_complete"])
+        self.assertEqual(week["total_crvusd_at_deposit"], 1.0)
+
     def test_reporting_week_does_not_wait_for_a_later_native_cycle_boundary(self) -> None:
         late_yyb_start = datetime(2026, 7, 30, 15, tzinfo=UTC)
         states = [self.states[0], _state("yyb", late_yyb_start)]
@@ -215,6 +258,20 @@ class YlockerServiceTests(unittest.TestCase):
             status, response = ylocker_reward_cycle_response(product="ycrv", native_week=1)
         self.assertEqual(status, "unavailable")
         self.assertIsNone(response)
+
+    def test_native_cycle_requires_full_coverage_and_preserves_a_verified_zero(self) -> None:
+        self.states[0]["payload"]["indexed_from"] = int((YCRV_START + timedelta(hours=1)).timestamp())
+        self.events = []
+        result = self._response(product="ycrv")
+        cycles = {cycle["native_week"]: cycle for cycle in result["cycles"]}
+        self.assertFalse(cycles[0]["history_complete"])
+        self.assertTrue(cycles[1]["history_complete"])
+        with patch("app.ylockers_service.ylocker_rewards_response", return_value=result):
+            self.assertEqual(ylocker_reward_cycle_response(product="ycrv", native_week=0), ("unavailable", None))
+            status, response = ylocker_reward_cycle_response(product="ycrv", native_week=1)
+        assert response is not None
+        self.assertEqual(status, "finalized")
+        self.assertEqual(response["cycle"]["value_crvusd_at_deposit"], 0)
 
 
 if __name__ == "__main__":

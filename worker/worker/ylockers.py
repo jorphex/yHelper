@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 
 import psycopg
 from psycopg.types.json import Json
+from yhelper_shared.ylockers import MAX_YLOCKER_HISTORY_WEEKS, WEEK_SECONDS
 
 from .config import (
     EVENT_TOPIC_REWARD_DEPOSITED,
@@ -30,7 +32,9 @@ from .eth import (
 from .http import rpc_cache_hit
 from .redaction import redact
 
-WEEK_SECONDS = 7 * 24 * 60 * 60
+# Include the partial week before the oldest full week served by the API.
+LEGACY_COVERAGE_REPLAY_DAYS = (MAX_YLOCKER_HISTORY_WEEKS + 1) * 7
+_HASH32 = re.compile(r"0x[0-9a-fA-F]{64}")
 
 
 def _sync_state(conn: psycopg.Connection, product: str) -> tuple[int | None, dict[str, object]]:
@@ -92,7 +96,11 @@ def _decode_reward_event(
 ) -> dict[str, object] | None:
     topics_raw = log.get("topics")
     topics = topics_raw if isinstance(topics_raw, list) else []
-    if len(topics) < 3:
+    if (
+        len(topics) != 3
+        or str(topics[0]).lower() != EVENT_TOPIC_REWARD_DEPOSITED
+        or str(log.get("address") or "").lower() != distributor
+    ):
         return None
     native_week = _hex_to_int(str(topics[1]))
     depositor = _topic_address(topics, 2)
@@ -108,7 +116,7 @@ def _decode_reward_event(
         or block_number is None
         or log_index is None
         or block_ts is None
-        or not tx_hash.startswith("0x")
+        or _HASH32.fullmatch(tx_hash) is None
         or not block_hash.startswith("0x")
         or not data.startswith("0x")
     ):
@@ -138,6 +146,23 @@ def _decode_reward_event(
     }
 
 
+def _reward_block(
+    block_number: int, block_cache: dict[int, dict[str, object]]
+) -> dict[str, object]:
+    block = block_cache.get(block_number)
+    if block is None:
+        block = _eth_get_block_for_chain(YLOCKER_CHAIN_ID, block_number)
+        block_hash = block.get("hash")
+        if (
+            _hex_to_int(str(block.get("number") or "")) != block_number
+            or not isinstance(block_hash, str)
+            or _HASH32.fullmatch(block_hash) is None
+        ):
+            raise ValueError(f"Invalid canonical block header at block {block_number}")
+        block_cache[block_number] = block
+    return block
+
+
 def _replace_window(
     conn: psycopg.Connection,
     *,
@@ -145,15 +170,60 @@ def _replace_window(
     from_block: int,
     to_block: int,
     rows: list[dict[str, object]],
+    block_cache: dict[int, dict[str, object]],
 ) -> int:
+    received = {(row["tx_hash"], row["log_index"]): row for row in rows}
     with conn.cursor() as cur:
         cur.execute(
             """
-            DELETE FROM ylocker_reward_events
-            WHERE product = %s AND chain_id = %s AND block_number BETWEEN %s AND %s
+            SELECT tx_hash, log_index, block_number, block_hash, product,
+                   distributor_address, native_week, depositor_address, reward_shares_raw
+            FROM ylocker_reward_events
+            WHERE chain_id = %s AND (
+                (product = %s AND block_number BETWEEN %s AND %s)
+                OR (tx_hash, log_index) IN (SELECT * FROM unnest(%s::text[], %s::integer[]))
+            )
+            FOR UPDATE
             """,
-            (product, YLOCKER_CHAIN_ID, from_block, to_block),
+            (
+                YLOCKER_CHAIN_ID, product, from_block, to_block,
+                [tx_hash for tx_hash, _ in received], [log_index for _, log_index in received],
+            ),
         )
+        stored = cur.fetchall()
+        for tx_hash, log_index, block_number, block_hash, stored_product, distributor, week, depositor, shares in stored:
+            if stored_product != product:
+                raise ValueError(f"yLocker deposit at block {block_number}, log {log_index} belongs to {stored_product}")
+            block_hash = block_hash.lower()
+            # An incoming log at the same block position can repair a legacy row with an invalid hash.
+            if _HASH32.fullmatch(tx_hash) is None and any(
+                row["block_number"] == block_number and row["block_hash"] == block_hash and row["log_index"] == log_index
+                for row in rows
+            ):
+                continue
+            incoming = received.get((tx_hash, log_index))
+            if incoming is not None and (incoming["block_number"], incoming["block_hash"]) == (block_number, block_hash):
+                if (
+                    incoming["distributor_address"], incoming["native_week"],
+                    incoming["depositor_address"], incoming["reward_shares_raw"],
+                ) != (distributor.lower(), week, depositor.lower(), shares):
+                    raise ValueError(f"Changed canonical yLocker deposit at block {block_number}, log {log_index}")
+                continue
+            header = _reward_block(block_number, block_cache)
+            if str(header["hash"]).lower() == block_hash:
+                if incoming is not None:
+                    raise ValueError(f"Conflicting canonical yLocker deposit at block {block_number}, log {log_index}")
+                raise ValueError(f"Omitted canonical yLocker deposit at block {block_number}, log {log_index}")
+
+        if stored:
+            cur.execute(
+                """
+                DELETE FROM ylocker_reward_events
+                WHERE chain_id = %s
+                  AND (tx_hash, log_index) IN (SELECT * FROM unnest(%s::text[], %s::integer[]))
+                """,
+                (YLOCKER_CHAIN_ID, [row[0] for row in stored], [row[1] for row in stored]),
+            )
         if rows:
             cur.executemany(
                 """
@@ -167,22 +237,6 @@ def _replace_window(
                     %(cycle_start)s, %(cycle_end)s, %(depositor_address)s, %(is_official)s,
                     %(reward_shares_raw)s, %(pps_raw)s, %(reward_assets_raw)s, %(raw_event)s
                 )
-                ON CONFLICT (chain_id, tx_hash, log_index) DO UPDATE SET
-                    product = EXCLUDED.product,
-                    distributor_address = EXCLUDED.distributor_address,
-                    block_number = EXCLUDED.block_number,
-                    block_hash = EXCLUDED.block_hash,
-                    block_time = EXCLUDED.block_time,
-                    native_week = EXCLUDED.native_week,
-                    cycle_start = EXCLUDED.cycle_start,
-                    cycle_end = EXCLUDED.cycle_end,
-                    depositor_address = EXCLUDED.depositor_address,
-                    is_official = EXCLUDED.is_official,
-                    reward_shares_raw = EXCLUDED.reward_shares_raw,
-                    pps_raw = EXCLUDED.pps_raw,
-                    reward_assets_raw = EXCLUDED.reward_assets_raw,
-                    raw_event = EXCLUDED.raw_event,
-                    ingested_at = NOW()
                 """,
                 rows,
             )
@@ -200,11 +254,16 @@ def _sync_product(
     distributor = str(config["distributor"]).lower()
     official_depositors = {str(value).lower() for value in config["official_depositors"]}
     cursor, state = _sync_state(conn, product)
-    if cursor is None:
-        backfill_start = int((datetime.now(UTC) - timedelta(days=YLOCKER_BACKFILL_DAYS)).timestamp())
-        from_block = _find_block_at_or_after(YLOCKER_CHAIN_ID, backfill_start)
-    else:
-        from_block = max(0, cursor - YLOCKER_REPLAY_BLOCKS + 1)
+    same_source = state.get("metadata_distributor") == distributor and state.get("metadata_chain_id") == YLOCKER_CHAIN_ID
+    indexed_from = state.get("indexed_from") if same_source and cursor is not None else None
+    from_block = max(0, cursor - YLOCKER_REPLAY_BLOCKS + 1) if cursor is not None else 0
+    if not isinstance(indexed_from, int) or isinstance(indexed_from, bool):
+        backfill_days = (
+            YLOCKER_BACKFILL_DAYS if cursor is None else min(YLOCKER_BACKFILL_DAYS, LEGACY_COVERAGE_REPLAY_DAYS)
+        )
+        indexed_from = int((finalized_at - timedelta(days=backfill_days)).timestamp())
+        backfill_block = _find_block_at_or_after(YLOCKER_CHAIN_ID, indexed_from)
+        from_block = backfill_block if cursor is None else min(from_block, backfill_block)
     if from_block > finalized_block:
         _upsert_sync_state(
             conn,
@@ -217,12 +276,7 @@ def _sync_product(
         conn.commit()
         return 0
 
-    start_time = (
-        state.get("start_time")
-        if state.get("metadata_distributor") == distributor
-        and state.get("metadata_chain_id") == YLOCKER_CHAIN_ID
-        else None
-    )
+    start_time = state.get("start_time") if same_source else None
     if not isinstance(start_time, int) or isinstance(start_time, bool) or start_time <= 0:
         start_time = _eth_call_uint_for_chain(YLOCKER_CHAIN_ID, distributor, "START_TIME()")
     else:
@@ -231,6 +285,7 @@ def _sync_product(
     block_cache: dict[int, dict[str, object]] = {}
     pps_cache: dict[int, int] = {}
     current = from_block
+    # A deposit can move across windows. Commit the replay and checkpoint together.
     while current <= finalized_block:
         end = min(finalized_block, current + YLOCKER_BLOCK_SPAN - 1)
         logs = _eth_get_logs_for_chain(
@@ -239,16 +294,16 @@ def _sync_product(
             from_block=current,
             to_block=end,
             topics=[EVENT_TOPIC_REWARD_DEPOSITED],
+            strict=True,
         )
         rows: list[dict[str, object]] = []
         for log in logs:
             block_number = _hex_to_int(str(log.get("blockNumber") or ""))
-            if block_number is None:
-                continue
-            block = block_cache.get(block_number)
-            if block is None:
-                block = _eth_get_block_for_chain(YLOCKER_CHAIN_ID, block_number)
-                block_cache[block_number] = block
+            if block_number is None or not current <= block_number <= end or log.get("removed") is True:
+                raise ValueError(f"Invalid yLocker deposit log for blocks {current}–{end}")
+            block = _reward_block(block_number, block_cache)
+            if str(log.get("blockHash") or "").lower() != str(block["hash"]).lower():
+                raise ValueError(f"yLocker deposit log disagrees with canonical block {block_number}")
             pps_raw = pps_cache.get(block_number)
             if pps_raw is None:
                 pps_raw = _eth_call_uint_for_chain(
@@ -267,16 +322,17 @@ def _sync_product(
                 block=block,
                 pps_raw=pps_raw,
             )
-            if row is not None:
-                rows.append(row)
+            if row is None:
+                raise ValueError(f"Invalid yLocker deposit log at block {block_number}")
+            rows.append(row)
         inserted += _replace_window(
             conn,
             product=product,
             from_block=current,
             to_block=end,
             rows=rows,
+            block_cache=block_cache,
         )
-        conn.commit()
         current = end + 1
 
     _upsert_sync_state(
@@ -290,6 +346,7 @@ def _sync_product(
             "from_block": from_block,
             "to_block": finalized_block,
             "events_seen": inserted,
+            "indexed_from": indexed_from,
             "start_time": start_time,
             "metadata_distributor": distributor,
             "metadata_chain_id": YLOCKER_CHAIN_ID,

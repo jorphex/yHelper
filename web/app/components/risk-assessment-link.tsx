@@ -10,5 +10,5 @@ const assessments: Record<string, { report: string; date: string }> = {
 
 export function RiskAssessmentLink({ chainId, address, label }: { chainId: number; address: string; label: string }) {
   const assessment = chainId === 1 ? assessments[address.toLowerCase()] : null;
-  return assessment ? <a className="vault-report-link" href={`https://github.com/yearn/risk-score/blob/master/reports/report/${assessment.report}.md`} target="_blank" rel="noopener noreferrer" aria-label={`Risk assessment for ${label} · ${assessment.date}`}>Risk assessment · {assessment.date} ↗</a> : null;
+  return assessment ? <a className="vault-report-link external-link-inline" href={`https://github.com/yearn/risk-score/blob/master/reports/report/${assessment.report}.md`} target="_blank" rel="noopener noreferrer" aria-label={`Risk assessment for ${label} · ${assessment.date}`}>Risk assessment · {assessment.date}</a> : null;
 }

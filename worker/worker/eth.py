@@ -481,6 +481,7 @@ def _eth_get_logs_for_chain(
     from_block: int,
     to_block: int,
     topics: list[list[str] | str | None],
+    strict: bool = False,
 ) -> list[dict[str, object]]:
     payload = _eth_rpc_to_url(
         _required_rpc_url(chain_id),
@@ -496,6 +497,8 @@ def _eth_get_logs_for_chain(
     )
     if not isinstance(payload, list):
         raise ValueError(f"Unexpected eth_getLogs result for chain {chain_id}: {payload!r}")
+    if strict and any(not isinstance(row, dict) for row in payload):
+        raise ValueError(f"Invalid eth_getLogs entry for chain {chain_id}")
     return [row for row in payload if isinstance(row, dict)]
 
 

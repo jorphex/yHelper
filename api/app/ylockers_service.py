@@ -5,11 +5,11 @@ from decimal import Decimal
 
 import psycopg
 from psycopg.rows import dict_row
+from yhelper_shared.ylockers import MAX_YLOCKER_HISTORY_WEEKS, WEEK_SECONDS
 
 from app.config import YLOCKER_PRODUCTS, YLOCKER_REWARD_TOKEN
 from app.db import connect
 
-WEEK_SECONDS = 7 * 24 * 60 * 60
 FRESHNESS_SECONDS = 45 * 60
 THURSDAY_ANCHOR = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -80,6 +80,7 @@ def _build_response(
     states = _state_rows(cur, products)
     state_meta: dict[str, dict[str, object]] = {}
     earliest_start: datetime | None = None
+    coverage_starts: dict[str, int] = {}
     completed_weeks: dict[str, list[int]] = {}
     current_cycles: list[dict[str, object]] = []
 
@@ -89,6 +90,14 @@ def _build_response(
         payload = payload if isinstance(payload, dict) else {}
         start_time_raw = payload.get("start_time")
         observed_at = state.get("observed_at") if state else None
+        indexed_from = payload.get("indexed_from")
+        if (
+            state and state.get("cursor") is not None
+            and isinstance(observed_at, datetime)
+            and isinstance(indexed_from, int) and not isinstance(indexed_from, bool)
+            and 0 <= indexed_from <= observed_at.timestamp()
+        ):
+            coverage_starts[product] = indexed_from
         start_time = int(start_time_raw) if isinstance(start_time_raw, int) else None
         if start_time is None or not isinstance(observed_at, datetime):
             completed_weeks[product] = []
@@ -107,9 +116,15 @@ def _build_response(
             "current_week": current_week,
         }
 
-    calendar_earliest = THURSDAY_ANCHOR + timedelta(
-        seconds=(int(now.timestamp()) // WEEK_SECONDS - limit - 1) * WEEK_SECONDS
-    )
+    observed_values = [
+        state_meta[product].get("observed_at")
+        for product in products
+        if isinstance(state_meta.get(product, {}).get("observed_at"), datetime)
+    ]
+    indexed_through = min(observed_values) if len(observed_values) == len(products) else None
+    coverage_start = max(coverage_starts.values()) if len(coverage_starts) == len(products) else None
+    reporting_week = int((indexed_through or now).timestamp()) // WEEK_SECONDS
+    calendar_earliest = THURSDAY_ANCHOR + timedelta(seconds=(reporting_week - limit - 1) * WEEK_SECONDS)
     query_start = calendar_earliest if earliest_start is None else min(calendar_earliest, earliest_start)
     events = _event_rows(cur, products=products, earliest_cycle_start=query_start)
 
@@ -152,6 +167,7 @@ def _build_response(
 
     cycles: list[dict[str, object]] = []
     for product in products:
+        product_coverage_start = coverage_starts.get(product)
         for week in completed_weeks.get(product, []):
             meta = state_meta[product]
             cycle_start, cycle_end = _cycle_bounds(int(meta["start_time"]), week)
@@ -168,6 +184,7 @@ def _build_response(
                     "cycle_start": _iso(cycle_start),
                     "cycle_end": _iso(cycle_end),
                     "status": "finalized",
+                    "history_complete": product_coverage_start is not None and product_coverage_start <= cycle_start.timestamp(),
                     "event_count": len(rows),
                     "reward_shares_raw": str(shares_raw),
                     "reward_shares": _scaled(shares_raw, int(YLOCKER_REWARD_TOKEN["decimals"])),
@@ -201,16 +218,16 @@ def _build_response(
             )
     cycles.sort(key=lambda row: (str(row["cycle_end"]), str(row["product"])), reverse=True)
 
-    observed_values = [
-        state_meta[product].get("observed_at")
-        for product in products
-        if isinstance(state_meta.get(product, {}).get("observed_at"), datetime)
-    ]
-    indexed_through = min(observed_values) if len(observed_values) == len(products) else None
-    latest_calendar_week = int(indexed_through.timestamp()) // WEEK_SECONDS - 1 if indexed_through else None
     reporting_weeks: list[dict[str, object]] = []
-    if latest_calendar_week is not None:
-        for week in range(latest_calendar_week, latest_calendar_week - limit, -1):
+    if indexed_through is not None:
+        digest_source_ready = (
+            (now - indexed_through).total_seconds() <= FRESHNESS_SECONDS
+            and all(
+                str((states.get(product, {}).get("payload") or {}).get("status")) in {"success", "up_to_date"}
+                for product in products
+            )
+        )
+        for week in range(reporting_week - 1, reporting_week - limit - 1, -1):
             start = THURSDAY_ANCHOR + timedelta(seconds=week * WEEK_SECONDS)
             end = start + timedelta(seconds=WEEK_SECONDS)
             rows = calendar_events.get(week, [])
@@ -220,25 +237,17 @@ def _build_response(
                 event_product = str(row["product"])
                 values[event_product] += Decimal(row["reward_assets_raw"])
                 counts[event_product] += 1
-            digest_ready_at = end
-            finalized = indexed_through is not None and indexed_through >= end
-            products_healthy = all(
-                str((states.get(product, {}).get("payload") or {}).get("status")) in {"success", "up_to_date"}
-                for product in products
-            )
-            ready_for_digest = (
-                finalized
-                and products_healthy
-                and (now - indexed_through).total_seconds() <= FRESHNESS_SECONDS
-            )
+            finalized = indexed_through >= end
+            history_complete = finalized and coverage_start is not None and coverage_start <= start.timestamp()
             reporting_weeks.append(
                 {
                     "calendar_week": week,
                     "week_start": _iso(start),
                     "week_end": _iso(end),
                     "status": "finalized" if finalized else "awaiting_product_cycles",
-                    "digest_ready_at": _iso(digest_ready_at),
-                    "ready_for_digest": ready_for_digest,
+                    "history_complete": history_complete,
+                    "digest_ready_at": _iso(end),
+                    "ready_for_digest": history_complete and digest_source_ready,
                     "total_crvusd_at_deposit": _scaled(
                         sum(values.values(), Decimal(0)), int(YLOCKER_REWARD_TOKEN["asset_decimals"])
                     ),
@@ -312,6 +321,7 @@ def ylocker_rewards_response(
 ) -> dict[str, object]:
     with connect(row_factory=dict_row) as conn:
         with conn.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             return _build_response(
                 cur,
                 product_filter=product,
@@ -324,7 +334,7 @@ def ylocker_rewards_response(
 def ylocker_reward_cycle_response(*, product: str, native_week: int) -> tuple[str, dict[str, object] | None]:
     response = ylocker_rewards_response(
         product=product,
-        limit=52,
+        limit=MAX_YLOCKER_HISTORY_WEEKS,
         include_events=True,
     )
     product_freshness = next(
@@ -341,6 +351,8 @@ def ylocker_reward_cycle_response(*, product: str, native_week: int) -> tuple[st
             int(row["native_week"]) == native_week for row in response["current_cycles"]
         )
         return ("pending" if pending else "missing"), None
+    if not cycle["history_complete"]:
+        return "unavailable", None
     return "finalized", {
         "reward_token": response["scope"]["reward_token"],
         "freshness": product_freshness,

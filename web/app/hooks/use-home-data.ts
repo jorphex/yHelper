@@ -27,7 +27,7 @@ export async function fetchHomeData(signal?: AbortSignal) {
   const [styfi, flex, rewards] = await Promise.all([
     optionalJson<HomeStaking>(apiUrl("/styfi", { days: 30, epoch_limit: 3, include_history: false }), signal),
     optionalJson<FlexMarketsResponse>(apiUrl("/flex/markets", { status: "active" }), signal),
-    optionalJson<YlockerRewardsResponse>(apiUrl("/ylockers/rewards", { limit: 2, include_events: false }), signal),
+    optionalJson<YlockerRewardsResponse>(apiUrl("/ylockers/rewards", { limit: 8, include_events: false }), signal),
   ]);
   return { styfi, flex, rewards };
 }

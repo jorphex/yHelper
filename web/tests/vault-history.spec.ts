@@ -29,6 +29,11 @@ for (const width of [1440, 390, 601, 768, 1024]) {
     await page.getByRole("link", { name: "View yvUSDC-1 performance" }).click();
     await expect(page.getByRole("heading", { name: "yvUSDC-1", exact: true })).toBeVisible();
     await expect(page.getByTestId("vault-history-chart")).toBeVisible();
+    const readout = page.locator(".vault-chart-readout");
+    const inspectedTvl = readout.getByText("TVL", { exact: true });
+    await expect(readout.getByText("PPS · USDC")).toBeVisible();
+    await expect(inspectedTvl).toBeHidden();
+    await expect(readout.getByText("7d APY", { exact: true })).toBeHidden();
     await expect(page.getByRole("link", { name: "Open in Yearn" })).toHaveAttribute("href", new RegExp(`/vaults/1/${address}`, "i"));
     const loaded = calls.length;
     expect(calls.filter(path => path.endsWith("/history"))).toHaveLength(1);
@@ -43,6 +48,7 @@ for (const width of [1440, 390, 601, 768, 1024]) {
     expect(durations.every(duration => duration < 1000)).toBe(true);
     const slider = page.getByRole("slider", { name: "Explore vault history" });
     await slider.focus();
+    await expect(inspectedTvl).toBeVisible();
     await page.keyboard.press("Home");
     await expect(slider).toHaveAttribute("aria-valuenow", "0");
     await page.keyboard.press("ArrowRight");
@@ -51,6 +57,7 @@ for (const width of [1440, 390, 601, 768, 1024]) {
     await expect(slider).toHaveAttribute("aria-valuenow", "30");
     const box = await slider.boundingBox();
     await page.mouse.click(box!.x + box!.width / 2, box!.y + 80);
+    await expect(inspectedTvl).toBeVisible();
     expect(Number(await slider.getAttribute("aria-valuenow"))).toBeGreaterThan(5);
     expect(Number(await slider.getAttribute("aria-valuenow"))).toBeLessThan(25);
     await expect(page.getByTestId("apy-line")).toHaveAttribute("d", /^M.+L/);

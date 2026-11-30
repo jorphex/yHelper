@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ExternalArrow } from "../components/vault-link";
 import { VaultSourceNote } from "../components/source-notes";
 import { useVaultHistory } from "../hooks/use-vault-history";
 import { HttpError } from "../lib/fetch-json";
@@ -54,7 +53,7 @@ export function VaultDetail({ chainId, address }: { chainId: number; address: st
         <h1 className="page-title">{title}</h1>
         {data?.vault.name && data.vault.name !== data.vault.symbol ? <p className="vault-subtitle">{data.vault.name}</p> : null}
       </div>
-      {data ? <a className="button button-primary vault-yearn-link" href={yearnVaultUrl(chainId, address)} target="_blank" rel="noopener noreferrer">Open in Yearn <ExternalArrow size={12} /></a> : null}
+      {data ? <a className="button button-primary vault-yearn-link external-link-inline" href={yearnVaultUrl(chainId, address)} target="_blank" rel="noopener noreferrer">Open in Yearn</a> : null}
     </header>
     {missing || (error && !data) ? <section className="vault-history-empty" role="status">
       <h2>{missing ? "Vault not found" : "Vault history is unavailable"}</h2>
@@ -78,7 +77,7 @@ export function VaultDetail({ chainId, address }: { chainId: number; address: st
       </section>
       {data ? <footer className="vault-history-note">
         <span>Daily samples · UTC{latestPps ? ` · PPS through ${utcDate(latestPps.timestamp)}` : ""}</span>
-        <a href="https://github.com/yearn/kong/blob/master/docs/outputs.md" target="_blank" rel="noopener noreferrer">Source: Kong<ExternalArrow size={12} /></a>
+        <a className="external-link-inline" href="https://github.com/yearn/kong/blob/master/docs/outputs.md" target="_blank" rel="noopener noreferrer">Source: Kong</a>
         {historyNotes ? <span role="status">{historyNotes} <button className="vault-text-button" disabled={isFetching || retryWait > 0} onClick={() => refetch()}>{retryLabel}</button></span> : null}
       </footer> : null}
     </>}

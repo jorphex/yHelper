@@ -17,6 +17,13 @@
 .product-snapshot { display: flex; flex-direction: column; gap: 8px; margin: 24px 0; font-size: 14px; color: var(--text-secondary); flex: 1; }
 .product-metric { color: var(--text-primary); font-size: 26px; font-weight: 700; line-height: 1.2; }
 .product-snapshot time, .product-provenance { font-size: 12px; color: var(--text-tertiary); }
+.product-reward-history { margin: 0; font-size: 12px; color: var(--text-tertiary); }
+.product-reward-bars { display: flex; align-items: flex-end; gap: 3px; height: 24px; margin: 0 0 4px; padding: 0; list-style: none; }
+.product-reward-bars li { width: 8px; background: var(--viz-line-1); opacity: .6; }
+.product-reward-bars li:last-child { opacity: 1; }
+@media (forced-colors: active) {
+  .product-reward-bars li { forced-color-adjust: none; background: CanvasText; }
+}
 .product-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .text-link { color: #70a7ff; text-decoration: underline; text-underline-offset: 4px; display: inline-flex; align-items: center; min-height: 44px; }
 .home-research { display: flex; justify-content: space-between; align-items: center; gap: 24px; border-top: 1px solid var(--border-subtle); padding: 28px 0; margin-top: 24px; }
@@ -39,6 +46,9 @@
 .content-area .reports-table:not(.ylocker-cycles-table) td { font-size: 14px; }
 .report-result { overflow-wrap: anywhere; }
 .staking-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.staking-apr-endpoints { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0; }
+.staking-apr-endpoints dt { color: var(--text-secondary); font: 400 var(--text-xs) var(--font-sans); letter-spacing: normal; }
+.staking-apr-endpoints dd { margin: 0; font-size: var(--text-xl); }
 .staking-header .page-title br { display: none; }
 .staking-header .page-title-accent { display: block; }
 @media (max-width: 1100px) {

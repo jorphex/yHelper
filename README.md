@@ -90,6 +90,8 @@ The web app consumes the API under `/api`. The key endpoints are:
 
 For complete contracts, inspect `/openapi.json` on a directly exposed API instance.
 
+Use `/og/ylockers/v2/<product>/<nativeWeek>` for verified reward images. Both paths use `Cache-Control: no-store` so subsequent requests can show corrections from replay. A successful request to the original path points to v2 in `Content-Location`. Copies cached on the original URL before this release expire under their original cache policy.
+
 ## Flex performance
 
 The Flex performance overview covers active markets. An optional read-only address lookup covers that address's troves and direct lender shares across indexed markets. Account lookups do not create stored portfolio records or connect a wallet. Figures use the common indexed block, with explicit dates and source freshness.

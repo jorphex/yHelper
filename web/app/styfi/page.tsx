@@ -4,12 +4,12 @@ import { StakingSourceNote } from "../components/source-notes";
 
 import { Suspense, useMemo } from "react";
 import { explorerAddressUrl, explorerTxUrl, formatPct, formatUtcDateTime } from "../lib/format";
-import { BarList, TrendStrips } from "../components/visuals";
+import { ShareMeter, TrendStrips } from "../components/visuals";
 import { TableWrap } from "../components/table-wrap";
 import { KpiGridSkeleton, TableSkeleton } from "../components/skeleton";
 import { DataLoadError } from "../components/error-state";
 import { useStYfiData } from "../hooks/use-styfi-data";
-import { stakingAprRange } from "../lib/staking-apr";
+import { stakingAprBounds } from "../lib/staking-apr";
 
 function formatTokenCompact(value: number | null | undefined, symbol: string, digits = 1): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "n/a";
@@ -25,12 +25,6 @@ function formatSignedToken(value: number | null | undefined, symbol: string, dig
   if (value === null || value === undefined || !Number.isFinite(value)) return "n/a";
   const prefix = value > 0 ? "+" : "";
   return `${prefix}${formatToken(value, symbol, digits)}`;
-}
-
-function percentShare(value: number | null | undefined, total: number | null | undefined): string {
-  if (value === null || value === undefined || total === null || total === undefined) return "Share not available yet";
-  if (!Number.isFinite(value) || !Number.isFinite(total) || total <= 0) return "Share not available yet";
-  return `${formatPct(value / total, 0)} of total`;
 }
 
 function formatUtcDate(value: string | null | undefined): string {
@@ -93,6 +87,7 @@ function StYfiPageContent() {
   const hasNetFlow7d = summary?.net_flow_7d !== null && summary?.net_flow_7d !== undefined && Number.isFinite(summary.net_flow_7d);
 
   const summaryItems = useMemo(() => {
+    const apr = stakingAprBounds(data?.current_reward_state);
     const items = [
       {
         label: "Tracked participation",
@@ -106,7 +101,12 @@ function StYfiPageContent() {
       },
       {
         label: "stYFI APR range",
-        value: stakingAprRange(data?.current_reward_state),
+        value: apr ? (
+          <dl className="staking-apr-endpoints">
+            <div><dt>Base APR</dt><dd>{formatPct(apr.base, 2)}</dd></div>
+            <div><dt>Max with Vote Boost</dt><dd>{formatPct(apr.max, 2)}</dd></div>
+          </dl>
+        ) : "Unavailable",
         hint: Number.isFinite(data?.current_reward_state?.styfix_current_apr ?? null)
           ? `stYFIx ${formatPct(data?.current_reward_state?.styfix_current_apr ?? null, 2)} APR`
           : "Current reward rate",
@@ -137,26 +137,15 @@ function StYfiPageContent() {
     { id: "migrated-yfi", label: "Migrated veYFI", points: snapshotSeries.map((r) => r.migrated_yfi), note: "Balance recorded by stYFI" },
   ], [snapshotSeries]);
 
-  const rewardBars = useMemo(() => {
-    const total = data?.current_reward_state?.styfi_current_reward;
-    const delegated = data?.current_reward_state?.styfix_current_reward;
-    const valid = total != null && delegated != null && Number.isFinite(total) && Number.isFinite(delegated) && total >= delegated && delegated >= 0;
-    const direct = valid ? total - delegated : null;
-    return [
-    { 
-      id: "styfi", 
-      label: "Direct stYFI",
-      value: direct,
-      note: percentShare(direct, total),
-    },
-    { 
-      id: "styfix", 
-      label: "stYFIx", 
-      value: valid ? delegated : null,
-      note: percentShare(valid ? delegated : null, total),
-    },
-  ];
-  }, [data?.current_reward_state]);
+  const totalBaseReward = data?.current_reward_state?.styfi_current_reward;
+  const delegatedBaseReward = data?.current_reward_state?.styfix_current_reward;
+  const validBaseRewards = totalBaseReward != null && delegatedBaseReward != null
+    && Number.isFinite(totalBaseReward) && Number.isFinite(delegatedBaseReward)
+    && totalBaseReward >= delegatedBaseReward && delegatedBaseReward >= 0;
+  const rewardSegments = validBaseRewards && totalBaseReward > 0 ? [
+    { id: "styfi", label: "Direct stYFI", value: totalBaseReward - delegatedBaseReward },
+    { id: "styfix", label: "stYFIx", value: delegatedBaseReward, tone: "muted" as const },
+  ].map(segment => ({ ...segment, note: `${formatPct(segment.value / totalBaseReward, 0)} of total` })) : [];
 
   // Error state fallback - after all hooks
   if (error && !data) {
@@ -224,11 +213,14 @@ function StYfiPageContent() {
       {/* Reward Split */}
       <section className="section section-lg">
         <p className="section-note">APR uses settled rewards; the range reflects voting participation. stYFIx includes Vote Boost. Rewards in {rewardSymbol} shares.</p>
-        <BarList
-          title={`Base reward split${data?.current_reward_state?.apr_reward_epoch != null ? ` · settled epoch ${data.current_reward_state.apr_reward_epoch}` : ""}`}
-          items={rewardBars}
+        <ShareMeter
+          title={`Base reward split${data?.current_reward_state?.apr_reward_epoch != null ? ` · settled\u00a0epoch\u00a0${data.current_reward_state.apr_reward_epoch}` : ""}`}
+          segments={rewardSegments}
+          total={totalBaseReward}
           valueFormatter={(value) => formatToken(value, rewardSymbol, 2)}
-          emptyText="Reward split is not available yet."
+          emptyText={validBaseRewards && totalBaseReward === 0
+            ? `No base rewards allocated (0 ${rewardSymbol}).`
+            : "Reward split is not available yet."}
         />
       </section>
 
@@ -365,7 +357,7 @@ function StYfiPageContent() {
               {isLoading ? (
                 <TableSkeleton rows={5} columns={8} />
               ) : (
-                [...epochSeries].reverse().slice(0, 10).map((row) => {
+                [...epochSeries].reverse().map((row) => {
                   const isCurrent = row.epoch === currentEpoch;
                   const allocation = (value: number | null | undefined) => row.is_finalized === true ? formatToken(value, rewardSymbol, 2) : row.is_finalized === false ? "Pending" : "Unavailable";
                   return (

@@ -16,7 +16,8 @@
 .vault-performance-heading h2 { margin: 0; font-size: var(--text-2xl); font-weight: 700; letter-spacing: normal; }
 .vault-periods { flex-shrink: 0; }
 .vault-chart { margin: 0; }
-.vault-chart-readout { display: grid; grid-template-columns: 1fr 1fr 1.2fr 1.2fr; gap: var(--space-4); margin-bottom: var(--space-5); align-items: end; }
+.vault-chart-readout { display: grid; grid-template-columns: 1fr 1.2fr 1fr 1.2fr; gap: var(--space-4); margin-bottom: var(--space-5); align-items: end; }
+.vault-chart:not(:focus-within) .vault-chart-readout:not(.has-selection) .vault-inspection-value { visibility: hidden; }
 .vault-chart-date { color: var(--text-secondary); font-size: var(--text-sm); }
 .vault-chart-date > span { margin-left: var(--space-1); font-size: var(--text-xs); color: var(--text-tertiary); }
 .vault-chart-label { display: block; margin-bottom: var(--space-1); font-size: var(--text-xs); color: var(--text-tertiary); text-transform: uppercase; letter-spacing: var(--tracking-wider); }
@@ -27,6 +28,7 @@
 .vault-axis-label { fill: var(--text-secondary); font-family: var(--font-sans); font-size: var(--text-xs); }
 .vault-axis-heading { text-transform: uppercase; letter-spacing: var(--tracking-wider); }
 .vault-axis-tick { fill: var(--text-tertiary); font-family: var(--font-data); font-size: var(--text-xs); font-variant-numeric: tabular-nums; paint-order: stroke; stroke: var(--bg-base); stroke-width: 3px; stroke-linejoin: round; }
+.vault-tvl-tick { fill: var(--text-primary); }
 .apy-color { color: var(--viz-line-1); fill: var(--viz-line-1); }
 .pps-color { color: var(--viz-line-2); fill: var(--viz-line-2); }
 .vault-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }

@@ -27,6 +27,50 @@ test("Home distinguishes delayed snapshots from current rates", async ({ page })
   await expect(page.getByText("12.34%", { exact: true })).toHaveCount(0);
 });
 
+test("Home charts fully indexed reward weeks in order and keeps the marks visible in forced colors", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.route("**/api/**", route => route.fulfill({ status: 503 }));
+  await page.route("**/api/ylockers/rewards?**", route => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get("limit")).toBe("8");
+    expect(params.get("include_events")).toBe("false");
+    return route.fulfill({ json: {
+      freshness: { status: "delayed" },
+      reporting_weeks: [
+        { calendar_week: 4, week_start: "2026-11-26T00:00:00Z", week_end: "2026-12-03T00:00:00Z", status: "awaiting_product_cycles", history_complete: false, total_crvusd_at_deposit: 9999 },
+        { calendar_week: 2, week_start: "2026-11-12T00:00:00Z", week_end: "2026-11-19T00:00:00Z", status: "finalized", history_complete: true, total_crvusd_at_deposit: 2000 },
+        { calendar_week: 3, week_start: "2026-11-19T00:00:00Z", week_end: "2026-11-26T00:00:00Z", status: "finalized", history_complete: true, total_crvusd_at_deposit: 1000 },
+        { calendar_week: 1, week_start: "2026-11-05T00:00:00Z", week_end: "2026-11-12T00:00:00Z", status: "finalized", history_complete: true, total_crvusd_at_deposit: 0 },
+        { calendar_week: 0, week_start: "2026-10-29T00:00:00Z", week_end: "2026-11-05T00:00:00Z", status: "finalized", history_complete: false, total_crvusd_at_deposit: 9000 },
+        { calendar_week: -1, week_start: "2026-10-22T00:00:00Z", week_end: "2026-10-29T00:00:00Z", status: "finalized", total_crvusd_at_deposit: 0 },
+      ],
+    } });
+  });
+  await page.goto("/");
+  await expect(page.locator(".product-metric").filter({ hasText: "1,000 crvUSD" })).toBeVisible();
+  await expect(page.getByText("Value at deposit · completed week · updates delayed")).toBeVisible();
+  const weeks = page.getByRole("list", { name: "Completed weekly deposits in crvUSD, oldest first" }).getByRole("listitem");
+  await expect(weeks).toHaveText(["Nov 5–Nov 12 UTC · 0 crvUSD", "Nov 12–Nov 19 UTC · 2,000 crvUSD", "Nov 19–Nov 26 UTC · 1,000 crvUSD"]);
+  expect(await weeks.evaluateAll(items => items.map(item => item.getBoundingClientRect().height))).toEqual([0, 24, 12]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ forcedColors: "active", colorScheme });
+    const canvas = await page.locator("body").evaluate(body => getComputedStyle(body).backgroundColor);
+    const bar = await weeks.last().evaluate(item => getComputedStyle(item).backgroundColor);
+    expect(bar).not.toBe(canvas);
+    for (const name of ["Yearn", "Powerglove"]) {
+      const icon = await page.getByRole("link", { name, exact: true }).evaluate(link => {
+        const style = getComputedStyle(link, "::after");
+        return { background: style.backgroundColor, mask: style.maskImage };
+      });
+      expect(icon.background).not.toBe(canvas);
+      expect(icon.mask).not.toBe("none");
+    }
+  }
+});
+
 test("Vault search includes later API pages and keeps its query in the URL", async ({ page }) => {
   await page.route("**/api/discover?**", (route) => {
     const offset = Number(new URL(route.request().url()).searchParams.get("offset") || 0);
@@ -42,6 +86,29 @@ test("Vault search includes later API pages and keeps its query in the URL", asy
   await page.reload();
   await expect(input).toHaveValue("Needle");
   await expect(page.getByRole("link", { name: "Reports", exact: true })).toHaveAttribute("href", new RegExp(`vault_address=${address}&chain_id=1`));
+});
+
+test("Reports shows verified calendar weeks and native cycles, including zero deposits", async ({ page }) => {
+  const products = [{ product: "ycrv", value_crvusd_at_deposit: 0 }, { product: "yyb", value_crvusd_at_deposit: 0 }];
+  const covered = { week_start: "2026-11-12T00:00:00Z", week_end: "2026-11-19T00:00:00Z", status: "finalized", history_complete: true, total_crvusd_at_deposit: 0, products };
+  const partial = { ...covered, week_start: "2026-11-05T00:00:00Z", week_end: covered.week_start, history_complete: false };
+  const cycle = { product: "ycrv", product_label: "yCRV", status: "finalized", value_crvusd_at_deposit: 0, reward_shares: 0, event_count: 0, events: [] };
+  await page.route("**/api/ylockers/rewards?**", route => route.fulfill({ json: {
+    freshness: { status: "fresh", indexed_through: "2026-11-20T00:00:00Z" },
+    reporting_weeks: [{ ...covered, calendar_week: 2 }, { ...partial, calendar_week: 1 }],
+    cycles: [
+      { ...cycle, native_week: 2, cycle_start: covered.week_start, cycle_end: covered.week_end, history_complete: true },
+      { ...cycle, native_week: 1, cycle_start: partial.week_start, cycle_end: partial.week_end, history_complete: false },
+    ],
+  } }));
+  await page.goto("/reports?view=lockers");
+  const weeks = page.getByRole("list", { name: "yLocker rewards, Thu to Thu UTC" }).getByRole("listitem");
+  await expect(weeks).toHaveCount(1);
+  await expect(weeks.first()).toHaveAttribute("aria-label", /Nov 12.*Total 0 crvUSD/);
+  const nativeCycles = page.locator(".ylocker-cycles-table tbody tr");
+  await expect(nativeCycles).toHaveCount(1);
+  await expect(nativeCycles.first()).toContainText("Week 2");
+  await expect(nativeCycles.first()).toContainText("0 crvUSD");
 });
 
 test("Reports find a named vault and show exact accounting without rounding", async ({ page }) => {
@@ -127,11 +194,19 @@ test("Home totals use active rows and disclose delayed staking prices", async ({
 
 test("Research discloses upstream cache age and links only matched vault assessments", async ({ page }) => {
   const assessed = { ...vault, vault_address: "0xbe53a109b494e5c9f97b9cd39fe969be68bf6204", symbol: "yvUSDC-1" };
-  await page.route("**/api/discover?**", (route) => route.fulfill({ json: { ...catalog, rows: [assessed, { ...assessed, chain_id: 8453 }, vault], source_freshness: { state: "delayed", refreshed_at: "2026-09-30T00:00:00Z" } } }));
+  const rows = [
+    assessed,
+    { ...assessed, chain_id: 8453, symbol: "Falling", momentum_7d_30d: -.02 },
+    { ...vault, momentum_7d_30d: 0 },
+    { ...vault, vault_address: `0x${"3".repeat(40)}`, symbol: "No history", momentum_7d_30d: null },
+  ];
+  await page.route("**/api/discover?**", (route) => route.fulfill({ json: { ...catalog, pagination: { ...catalog.pagination, total: rows.length }, rows, source_freshness: { state: "delayed", refreshed_at: "2026-09-30T00:00:00Z" } } }));
   await page.goto("/markets");
   await expect(page.getByText(/Vault data delayed/)).toBeVisible();
   await expect(page.getByRole("link", { name: /Risk assessment/ })).toHaveCount(1);
   await expect(page.getByRole("link", { name: /Risk assessment for yvUSDC-1/ })).toHaveAttribute("href", /yearn-yvusdc/);
+  await expect(page.getByRole("table", { name: "Vault comparison" }).locator("tbody tr td:last-child"))
+    .toHaveText(["↑ +1.00 pp", "↓ −2.00 pp", "→ 0.00 pp", "n/a"]);
 });
 
 test("Flex renders known activity amounts alongside unknown events and missing amounts", async ({ page }) => {

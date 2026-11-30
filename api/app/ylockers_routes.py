@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
+from yhelper_shared.ylockers import MAX_YLOCKER_HISTORY_WEEKS
 
 from app.models import YlockerRewardCycleResponse, YlockerRewardsResponse
 from app.ylockers_service import ylocker_reward_cycle_response, ylocker_rewards_response
@@ -21,7 +22,7 @@ router = APIRouter()
 )
 def ylocker_rewards(
     product: Literal["all", "ycrv", "yyb"] = Query(default="all"),
-    limit: int = Query(default=12, ge=1, le=52),
+    limit: int = Query(default=12, ge=1, le=MAX_YLOCKER_HISTORY_WEEKS),
     include_events: bool = Query(default=True),
 ) -> dict[str, object]:
     return ylocker_rewards_response(product=product, limit=limit, include_events=include_events)
@@ -31,7 +32,7 @@ def ylocker_rewards(
     "/api/ylockers/rewards/{product}/cycles/{native_week}",
     response_model=YlockerRewardCycleResponse,
     summary="Read one finalized yLocker reward cycle.",
-    description="Returns one immutable native yCRV or yYB cycle for rendering and notifications.",
+    description="Returns one fully indexed native yCRV or yYB cycle for rendering and notifications. Values can change after replay.",
 )
 def ylocker_reward_cycle(
     product: Literal["ycrv", "yyb"],

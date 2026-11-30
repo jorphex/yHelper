@@ -21,9 +21,14 @@ for (const mode of ["valid", "stale_price"] as const) {
     await expect(home.locator(".product-metric")).toHaveText(mode === "valid" ? "8.00–20.00%" : "Unavailable");
     await page.goto("/styfi");
     const rate = page.locator(".kpi-card").filter({ hasText: "stYFI APR range" });
-    await expect(rate).toContainText(mode === "valid" ? "8.00–20.00%" : "Unavailable");
-    if (mode === "valid") await expect(rate).toContainText("stYFIx 20.00% APR");
-    else await expect(rate).not.toContainText("8.00%");
+    if (mode === "valid") {
+      await expect(rate.getByText("Base APR", { exact: true }).locator("..").locator("dd")).toHaveText("8.00%");
+      await expect(rate.getByText("Max with Vote Boost", { exact: true }).locator("..").locator("dd")).toHaveText("20.00%");
+      await expect(rate).toContainText("stYFIx 20.00% APR");
+    } else {
+      await expect(rate).toContainText("Unavailable");
+      await expect(rate.getByText("Base APR", { exact: true })).toHaveCount(0);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`staking-${mode}-mobile.png`) });
   });
@@ -38,13 +43,31 @@ for (const pending of [false, true]) {
     const table = page.getByRole("table", { name: "Epoch allocations" });
     await expect(table.getByRole("columnheader", { name: "Vote Boost" })).toBeVisible();
     await expect(table.getByRole("columnheader", { name: "stYFIx", exact: true })).toHaveCount(0);
+    await expect(table.locator('td[data-label="Epoch"]')).toHaveText(["18", "17", "16", "15", "14", "13", "12", "11", "10", "9", "8", "7"]);
     const row = table.getByRole("row").filter({ has: page.locator('td[data-label="Epoch"]').filter({ hasText: /^17$/ }) });
     await expect(row).toContainText(pending ? "Pending" : "Finalized");
     if (pending) await expect(row.locator('td[data-label="Vote Boost"]')).toHaveText("Pending");
     else {
-      await expect(page.getByText("Base reward split · settled epoch 17", { exact: true })).toBeVisible();
-      await expect(page.locator(".bar-list li").filter({ hasText: "Direct stYFI" })).toContainText("70%");
-      await expect(page.locator(".bar-list li").filter({ hasText: "stYFIx" })).toContainText("30%");
+      const split = page.getByRole("heading", { name: "Base reward split · settled epoch 17", exact: true }).locator("..");
+      await expect(split.getByRole("listitem").filter({ hasText: "Direct stYFI" })).toContainText("70%");
+      await expect(split.getByRole("listitem").filter({ hasText: "stYFIx" })).toContainText("30%");
+      const widths = await split.locator(".meter-track > span").evaluateAll(segments =>
+        segments.map(segment => segment.clientWidth / segment.parentElement!.clientWidth));
+      expect(widths).toHaveLength(2);
+      expect(widths[0]).toBeCloseTo(.7);
+      expect(widths[1]).toBeCloseTo(.3);
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ forcedColors: "active", colorScheme });
+        const palette = await split.evaluate(panel => {
+          const track = panel.querySelector(".meter-track")!;
+          const colors = (selector: string) => Array.from(panel.querySelectorAll(selector), mark => getComputedStyle(mark).backgroundColor);
+          return { track: getComputedStyle(track).backgroundColor, segments: colors(".meter-segment"), dots: colors(".meter-dot") };
+        });
+        expect(palette.segments).not.toContain(palette.track);
+        expect(new Set(palette.segments).size).toBe(2);
+        expect(palette.dots).toEqual(palette.segments);
+      }
+      await page.emulateMedia({ forcedColors: "none" });
     }
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

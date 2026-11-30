@@ -183,10 +183,10 @@ export function LockerRewards() {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [chartMode, setChartMode] = useState<ChartMode>("combined");
   const [showAllCycles, setShowAllCycles] = useState(false);
-  const cycles = useMemo(() => data?.cycles ?? [], [data?.cycles]);
+  const cycles = useMemo(() => data?.cycles.filter((cycle) => cycle.history_complete === true) ?? [], [data?.cycles]);
   const visibleCycles = showAllCycles ? cycles : cycles.slice(0, 12);
   const finalizedWeeks = useMemo(
-    () => data?.reporting_weeks.filter((week) => week.status === "finalized") ?? [],
+    () => data?.reporting_weeks.filter((week) => week.status === "finalized" && week.history_complete === true) ?? [],
     [data?.reporting_weeks],
   );
   const toggle = (key: string) => setExpanded((current) => {
@@ -208,12 +208,12 @@ export function LockerRewards() {
             {([['combined', 'Combined'], ['ycrv', 'yCRV'], ['yyb', 'yYB']] as const).map(([value, label]) => <button key={value} type="button" className={`button-reset ylocker-chart-mode ${chartMode === value ? "is-active" : ""}`.trim()} aria-pressed={chartMode === value} onClick={() => setChartMode(value)}>{label}</button>)}
           </div>
         </div>
-        {isLoading && !data ? <div className="ylocker-chart-skeleton skeleton" /> : finalizedWeeks.length === 0 ? <EmptyState title="No completed weeks yet" description="Rewards will appear here when a week is complete." /> : <RewardChart weeks={finalizedWeeks} mode={chartMode} />}
+        {isLoading && !data ? <div className="ylocker-chart-skeleton skeleton" /> : finalizedWeeks.length === 0 ? <EmptyState title="No fully indexed weeks yet" description="Weekly totals will appear when both lockers have complete data." /> : <RewardChart weeks={finalizedWeeks} mode={chartMode} />}
       </section>
 
       <section className="section section-lg ylocker-history-section">
         <div className="card-header"><div><h2 className="card-title">Reward history</h2><p className="card-subtitle">Each locker’s reward schedule · newest first</p></div></div>
-        {!isLoading && cycles.length === 0 ? <EmptyState title="No reward history yet" description="Completed yCRV and yYB weeks will appear here." /> : (
+        {!isLoading && cycles.length === 0 ? <EmptyState title="No fully indexed reward history yet" description="Completed locker weeks appear here after their full history is indexed." /> : (
           <TableWrap className="reports-table-wrap ylocker-cycles-wrap">
             <table className="reports-table ylocker-cycles-table">
               <thead><tr><th>Locker</th><th>Week</th><th className="numeric">Value at deposit</th><th className="numeric">yvcrvUSD-2 shares</th><th className="numeric">Deposits</th></tr></thead>
