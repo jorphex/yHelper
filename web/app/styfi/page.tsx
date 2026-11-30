@@ -144,7 +144,7 @@ function StYfiPageContent() {
     && totalBaseReward >= delegatedBaseReward && delegatedBaseReward >= 0;
   const rewardSegments = validBaseRewards && totalBaseReward > 0 ? [
     { id: "styfi", label: "Direct stYFI", value: totalBaseReward - delegatedBaseReward },
-    { id: "styfix", label: "stYFIx", value: delegatedBaseReward, tone: "muted" as const },
+    { id: "styfix", label: "stYFIx", value: delegatedBaseReward, tone: "secondary" as const },
   ].map(segment => ({ ...segment, note: `${formatPct(segment.value / totalBaseReward, 0)} of total` })) : [];
 
   // Error state fallback - after all hooks

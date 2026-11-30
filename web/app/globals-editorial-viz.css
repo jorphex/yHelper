@@ -218,9 +218,11 @@
 .meter-dot.tone-warning { background: var(--warning); }
 .meter-dot.tone-muted { background: var(--text-muted); }
 
+:is(.meter-segment, .meter-dot).tone-secondary { background: var(--viz-line-1); }
+
 @media (forced-colors: active) {
   :is(.meter-segment, .meter-dot).tone-primary { forced-color-adjust: none; background: LinkText; }
-  :is(.meter-segment, .meter-dot).tone-muted { forced-color-adjust: none; background: CanvasText; }
+  :is(.meter-segment, .meter-dot):is(.tone-muted, .tone-secondary) { forced-color-adjust: none; background: CanvasText; }
 }
 
 .meter-label {

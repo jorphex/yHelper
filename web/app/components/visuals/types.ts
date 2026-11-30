@@ -3,7 +3,7 @@ export type MeterSegmentDatum = {
   label: string;
   value: number | null | undefined;
   note?: string;
-  tone?: "primary" | "positive" | "warning" | "muted";
+  tone?: "primary" | "secondary" | "positive" | "warning" | "muted";
 };
 
 export type ScatterPoint = {
