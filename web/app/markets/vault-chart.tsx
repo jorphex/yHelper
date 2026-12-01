@@ -3,11 +3,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { VaultHistoryPoint } from "../hooks/use-vault-history";
 import { chartKeyIndex } from "../components/visuals/utils";
-import { formatPct, formatUsd, formatUsdCompact } from "../lib/format";
+import { formatPct, formatUsd, formatUsdCompact, formatUtcDay } from "../lib/format";
 
 const DAY = 86400;
-const dateLabel = (ts: number) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(ts * 1000);
-const shareLabel = (value: number | null) => value === null ? "n/a" : new Intl.NumberFormat("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 6 }).format(value);
+const PPS_FORMATTER = new Intl.NumberFormat("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 6 });
 
 function domain(values: number[], zero = false): [number, number] {
   if (!values.length) return [0, 1];
@@ -45,7 +44,11 @@ export function VaultChart({ points, days, asset }: { points: VaultHistoryPoint[
   const visible = points.filter(point => point.timestamp >= start);
   const selectedIndex = selectedTime === null ? -1 : visible.findIndex(point => point.timestamp === selectedTime);
   const activeIndex = selectedIndex < 0 ? visible.length - 1 : selectedIndex;
-  const active = visible[activeIndex] ?? visible.at(-1)!;
+  const active = visible[activeIndex];
+  const activeDate = formatUtcDay(active.timestamp);
+  const activePps = active.pps === null ? "n/a" : PPS_FORMATTER.format(active.pps);
+  const activeApy = formatPct(active.apy_7d);
+  const activeTvl = formatUsd(active.tvl_usd);
   const left = 0;
   const right = width < 480 ? 4 : 8;
   const chartTop = 40;
@@ -85,14 +88,14 @@ export function VaultChart({ points, days, asset }: { points: VaultHistoryPoint[
 
   return <figure className="vault-chart">
     <div className={`vault-chart-readout${selectedIndex >= 0 ? " has-selection" : ""}`} aria-label="Selected daily observation">
-      <span className="vault-chart-date">{dateLabel(active.timestamp)} <span>UTC</span></span>
-      <span><span className="vault-chart-label pps-color">PPS{asset ? ` · ${asset}` : ""}</span><strong>{shareLabel(active.pps)}</strong></span>
-      <span className="vault-inspection-value"><span className="vault-chart-label apy-color">7d APY</span><strong>{formatPct(active.apy_7d)}</strong></span>
-      <span className="vault-inspection-value"><span className="vault-chart-label">TVL</span><strong title={formatUsd(active.tvl_usd)}><span className="vault-tvl-full">{formatUsd(active.tvl_usd)}</span><span className="vault-tvl-compact">{formatUsdCompact(active.tvl_usd)}</span></strong></span>
+      <span className="vault-chart-date">{activeDate} <span>UTC</span></span>
+      <span><span className="vault-chart-label pps-color">PPS{asset ? ` · ${asset}` : ""}</span><strong>{activePps}</strong></span>
+      <span className="vault-inspection-value"><span className="vault-chart-label apy-color">7d APY</span><strong>{activeApy}</strong></span>
+      <span className="vault-inspection-value"><span className="vault-chart-label">TVL</span><strong title={activeTvl}><span className="vault-tvl-full">{activeTvl}</span><span className="vault-tvl-compact">{formatUsdCompact(active.tvl_usd)}</span></strong></span>
     </div>
     <div ref={container} className="vault-chart-interactive" role="slider" tabIndex={0}
       aria-label="Explore vault history" aria-valuemin={0} aria-valuemax={visible.length - 1} aria-valuenow={activeIndex}
-      aria-valuetext={`${dateLabel(active.timestamp)}, seven day APY ${formatPct(active.apy_7d)}, price per share ${shareLabel(active.pps)}, TVL ${formatUsd(active.tvl_usd)}`}
+      aria-valuetext={`${activeDate}, seven day APY ${activeApy}, price per share ${activePps}, TVL ${activeTvl}`}
       onKeyDown={keyboard} onPointerMove={inspect} onPointerDown={inspect}>
       {width > 0 ? <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true" data-testid="vault-history-chart">
         <defs><clipPath id="vault-main-clip"><rect x={left - 1} y={chartTop - 3} width={plotWidth + 2} height={plotHeight + 6} /></clipPath></defs>
@@ -126,7 +129,7 @@ export function VaultChart({ points, days, asset }: { points: VaultHistoryPoint[
         {hasTvl ? [0, .5, 1].map(ratio => <text key={ratio} x={left + 4} y={bottom - ratio * tvlHeight - 6} className="vault-axis-tick vault-tvl-tick">{formatUsdCompact(ratio * tvlMax)}</text>) : null}
         {Array.from({ length: ticks }, (_, index) => {
           const ts = start + (end - start) * index / (ticks - 1);
-          return <text key={index} x={x(ts)} y={bottom + 26} textAnchor={index === 0 ? "start" : index === ticks - 1 ? "end" : "middle"} className="vault-axis-tick">{dateLabel(ts)}</text>;
+          return <text key={index} x={x(ts)} y={bottom + 26} textAnchor={index === 0 ? "start" : index === ticks - 1 ? "end" : "middle"} className="vault-axis-tick">{formatUtcDay(ts)}</text>;
         })}
       </svg> : <div className="vault-chart-loading" />}
     </div>

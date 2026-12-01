@@ -35,7 +35,7 @@ export type ReportResponse = {
   }> | null;
 } | null;
 
-export type ReportQuery = {
+type ReportQuery = {
   days?: number;
   chainId?: number | null;
   vaultAddress?: string | null;
@@ -43,23 +43,17 @@ export type ReportQuery = {
   meaningfulOnly?: boolean;
 };
 
-export async function fetchReportData(query: ReportQuery, signal?: AbortSignal): Promise<ReportResponse> {
-  return fetchJson<ReportResponse>(
-    apiUrl("/reports", {
-      days: query.days ?? 90,
-      chain_id: query.chainId ?? undefined,
-      vault_address: query.vaultAddress ?? undefined,
-      limit: query.limit ?? 50,
-      meaningful_only: query.meaningfulOnly ?? false,
-    }),
-    { signal },
-  );
-}
-
 export function useReportData(query: ReportQuery) {
+  const params = {
+    days: query.days ?? 90,
+    chain_id: query.chainId ?? null,
+    vault_address: query.vaultAddress ?? null,
+    limit: query.limit ?? 50,
+    meaningful_only: query.meaningfulOnly ?? false,
+  };
   return useQuery({
-    queryKey: ["reports", query.days ?? 90, query.chainId ?? null, query.vaultAddress ?? null, query.limit ?? 50, query.meaningfulOnly ?? false],
-    queryFn: ({ signal }) => fetchReportData(query, signal),
+    queryKey: ["reports", params.days, params.chain_id, params.vault_address, params.limit, params.meaningful_only],
+    queryFn: ({ signal }) => fetchJson<ReportResponse>(apiUrl("/reports", params), { signal }),
     refetchInterval: REPORT_REFRESH_MS,
     staleTime: 30_000,
   });

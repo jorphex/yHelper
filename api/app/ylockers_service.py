@@ -7,19 +7,12 @@ import psycopg
 from psycopg.rows import dict_row
 from yhelper_shared.ylockers import MAX_YLOCKER_HISTORY_WEEKS, WEEK_SECONDS
 
+from app.common import _utc_iso
 from app.config import YLOCKER_PRODUCTS, YLOCKER_REWARD_TOKEN
 from app.db import connect
 
 FRESHNESS_SECONDS = 45 * 60
 THURSDAY_ANCHOR = datetime(1970, 1, 1, tzinfo=UTC)
-
-
-def _iso(value: datetime | None) -> str | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=UTC)
-    return value.astimezone(UTC).isoformat()
 
 
 def _state_rows(cur: psycopg.Cursor, products: list[str]) -> dict[str, dict[str, object]]:
@@ -152,8 +145,8 @@ def _build_response(
                 "product": product,
                 "product_label": YLOCKER_PRODUCTS[product]["label"],
                 "native_week": current_week,
-                "cycle_start": _iso(current_start),
-                "cycle_end": _iso(current_end),
+                "cycle_start": _utc_iso(current_start),
+                "cycle_end": _utc_iso(current_end),
                 "status": "current",
                 "event_count": len(rows),
                 "reward_shares_raw": str(shares_raw),
@@ -181,8 +174,8 @@ def _build_response(
                     "product": product,
                     "product_label": YLOCKER_PRODUCTS[product]["label"],
                     "native_week": week,
-                    "cycle_start": _iso(cycle_start),
-                    "cycle_end": _iso(cycle_end),
+                    "cycle_start": _utc_iso(cycle_start),
+                    "cycle_end": _utc_iso(cycle_end),
                     "status": "finalized",
                     "history_complete": product_coverage_start is not None and product_coverage_start <= cycle_start.timestamp(),
                     "event_count": len(rows),
@@ -195,7 +188,7 @@ def _build_response(
                     "events": [
                         {
                             "block_number": int(row["block_number"]),
-                            "block_time": _iso(row["block_time"]),
+                            "block_time": _utc_iso(row["block_time"]),
                             "tx_hash": row["tx_hash"],
                             "log_index": int(row["log_index"]),
                             "depositor_address": row["depositor_address"],
@@ -242,11 +235,11 @@ def _build_response(
             reporting_weeks.append(
                 {
                     "calendar_week": week,
-                    "week_start": _iso(start),
-                    "week_end": _iso(end),
+                    "week_start": _utc_iso(start),
+                    "week_end": _utc_iso(end),
                     "status": "finalized" if finalized else "awaiting_product_cycles",
                     "history_complete": history_complete,
-                    "digest_ready_at": _iso(end),
+                    "digest_ready_at": _utc_iso(end),
                     "ready_for_digest": history_complete and digest_source_ready,
                     "total_crvusd_at_deposit": _scaled(
                         sum(values.values(), Decimal(0)), int(YLOCKER_REWARD_TOKEN["asset_decimals"])
@@ -277,7 +270,7 @@ def _build_response(
                 "product": product,
                 "product_label": YLOCKER_PRODUCTS[product]["label"],
                 "indexed_through_block": int(state["cursor"]) if state and state.get("cursor") is not None else None,
-                "indexed_through": _iso(observed_at if isinstance(observed_at, datetime) else None),
+                "indexed_through": _utc_iso(observed_at if isinstance(observed_at, datetime) else None),
                 "age_seconds": age_seconds,
                 "status": str(payload.get("status") or "unavailable"),
             }
@@ -301,7 +294,7 @@ def _build_response(
         },
         "freshness": {
             "status": status,
-            "indexed_through": _iso(indexed_through),
+            "indexed_through": _utc_iso(indexed_through),
             "age_seconds": indexed_age,
             "stale_after_seconds": stale_after,
             "products": freshness_rows,

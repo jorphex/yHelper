@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Literal
 
-import psycopg
 from fastapi import APIRouter, Query
 from psycopg.rows import dict_row
 
@@ -11,7 +10,7 @@ from app.analytics_service import (
     BOUNDED_MOMENTUM_SQL,
     BOUNDED_REALIZED_APY_SQL,
     _changes_base_cte,
-    _composition_filtered_cte,
+    _composition_query,
     _fetch_change_movers,
 )
 from app.common import (
@@ -220,37 +219,24 @@ def composition(
     }
     if max_vaults is not None:
         params["max_vaults"] = max_vaults
-    filtered_cte = _composition_filtered_cte(max_vaults=max_vaults)
+    with connect(row_factory=dict_row) as conn, conn.cursor() as cur:
+        cur.execute(_composition_query(max_vaults=max_vaults), params)
+        total, *groups = cur.fetchall()
+        source_freshness = _kong_source_freshness(cur)
 
-    def breakdown(cur: psycopg.Cursor, key_sql: str, key_alias: str | None = None) -> list[dict]:
-        cur.execute(
-            filtered_cte
-            + f"""
-            SELECT {key_sql} AS {key_alias or key_sql}, COUNT(*) AS vaults, SUM(tvl_usd) AS tvl_usd
-            FROM filtered
-            GROUP BY {key_sql}
-            ORDER BY tvl_usd DESC
-            LIMIT %(top_n)s
-            """,
-            params,
-        )
-        return cur.fetchall()
-
-    with connect(row_factory=dict_row) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                filtered_cte + " SELECT COUNT(*) AS vaults, SUM(tvl_usd) AS total_tvl_usd FROM filtered",
-                params,
-            )
-            summary = cur.fetchone() or {"vaults": 0, "total_tvl_usd": 0.0}
-            chains = breakdown(cur, "chain_id")
-            categories = breakdown(cur, "market", "category")
-            tokens = breakdown(cur, "token_symbol")
-            source_freshness = _kong_source_freshness(cur)
-    total_tvl = float(summary.get("total_tvl_usd") or 0.0)
-    for rows in (chains, categories, tokens):
-        for row in rows:
-            row["share_tvl"] = float(row.get("tvl_usd") or 0.0) / total_tvl if total_tvl else None
+    total_tvl = total["tvl_usd"]
+    sections: dict[str, list[dict]] = {"chains": [], "categories": [], "tokens": []}
+    keys = {"chains": "chain_id", "categories": "category", "tokens": "token_symbol"}
+    for row in groups:
+        section = row["section"]
+        key = keys[section]
+        sections[section].append({
+            key: row[key],
+            "vaults": row["vaults"],
+            "tvl_usd": row["tvl_usd"],
+            # Preserve positive zero in the share when source TVL is -0.0.
+            "share_tvl": (row["tvl_usd"] or 0.0) / total_tvl if total_tvl else None,
+        })
     return {
         "source_freshness": source_freshness,
         "filters": {
@@ -260,10 +246,8 @@ def composition(
             "min_points": min_points,
             "max_vaults": max_vaults,
         },
-        "summary": summary,
-        "chains": chains,
-        "categories": categories,
-        "tokens": tokens,
+        "summary": {"vaults": total["vaults"], "total_tvl_usd": total_tvl},
+        **sections,
     }
 
 

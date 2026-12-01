@@ -21,7 +21,7 @@ BOUNDED_REALIZED_APY_SQL = _bounded_metric_sql("m.apy_30d", APY_MIN, APY_MAX)
 BOUNDED_MOMENTUM_SQL = _bounded_metric_sql("m.momentum_7d_30d", -abs(MOMENTUM_ABS_MAX), abs(MOMENTUM_ABS_MAX))
 
 
-def _composition_filtered_cte(*, max_vaults: int | None) -> str:
+def _composition_query(*, max_vaults: int | None) -> str:
     rank_filter_sql = _rank_gate_filter_sql("d", max_vaults=max_vaults)
     rank_clause = f"AND {rank_filter_sql}" if rank_filter_sql else ""
     return f"""
@@ -39,7 +39,26 @@ def _composition_filtered_cte(*, max_vaults: int | None) -> str:
             AND COALESCE(m.points_count, 0) >= %(min_points)s
             AND {_market_filter_sql('d')}
             {rank_clause}
+    ), grouped AS (
+        SELECT CASE
+                   WHEN GROUPING(chain_id) = 0 THEN 'chains'
+                   WHEN GROUPING(market) = 0 THEN 'categories'
+                   WHEN GROUPING(token_symbol) = 0 THEN 'tokens'
+               END AS section,
+               chain_id, market AS category, token_symbol,
+               COUNT(*) AS vaults, SUM(tvl_usd) AS tvl_usd
+        FROM filtered
+        GROUP BY GROUPING SETS ((), (chain_id), (market), (token_symbol))
+    ), ranked AS (
+        SELECT *, ROW_NUMBER() OVER (
+            PARTITION BY section ORDER BY tvl_usd DESC, chain_id, category, token_symbol
+        ) AS position
+        FROM grouped
     )
+    SELECT section, chain_id, category, token_symbol, vaults, tvl_usd
+    FROM ranked
+    WHERE position <= %(top_n)s
+    ORDER BY section NULLS FIRST, position
     """
 
 

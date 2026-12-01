@@ -4,6 +4,8 @@ Run with uv, api/requirements.txt, worker/requirements.txt and --with httpx.
 Failure modes: gross/net precedence, valid zero/negative estimates, wrong-kind
 locker visibility, double-counted TVL, base-only APR mislabeled as total,
 missing/stale price, unfinalized rewards, missing boost reads and empty proposals.
+Composition keeps full totals under per-section limits and distinguishes zero
+shares from missing coverage.
 Locked yvUSD must remain a core product with a combined estimate and realized
 return, never compare locker-only PPS, and never duplicate parent TVL. Missing
 parent history must leave the estimate visible and realized returns unavailable.
@@ -23,6 +25,7 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from math import copysign
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
@@ -223,6 +226,45 @@ class Upstream(BaseHTTPRequestHandler):
                 )
             result = "0x" + "".join(f"{v:064x}" for v in values)
         self.send({"jsonrpc": "2.0", "id": request["id"], "result": result})
+
+
+def check_composition(client: httpx.Client, dsn: str) -> None:
+    with psycopg.connect(dsn) as connection:
+        connection.execute("""
+            WITH added AS (
+                INSERT INTO vault_dim (
+                    chain_id, vault_address, token_symbol, tvl_usd, kind, version,
+                    catalog_is_yearn, is_hidden, is_retired, raw
+                )
+                SELECT chain_id, '0x' || lpad(to_hex(chain_id), 40, '0'), token_symbol,
+                       tvl_usd, 'Multi Strategy', '3.0.4', TRUE, FALSE, FALSE, '{}'::jsonb
+                FROM (VALUES (10, 'WETH', 400), (100, 'WBTC', 200), (137, 'OTHER', 100),
+                             (8453, 'NEGZERO', '-0'::double precision)) AS input(chain_id, token_symbol, tvl_usd)
+                RETURNING chain_id, vault_address
+            )
+            INSERT INTO vault_metrics_latest (chain_id, vault_address, as_of)
+            SELECT chain_id, vault_address, NOW() FROM added
+            """)
+
+    response = client.get("/api/composition", params={"universe": "raw", "top_n": 3})
+    limited = response.raise_for_status().json()
+    assert limited["summary"] == {"vaults": 6, "total_tvl_usd": 2200}
+    assert [row["chain_id"] for row in limited["chains"]] == [1, 10, 100]
+    assert [row["category"] for row in limited["categories"]] == ["stablecoins", "eth", "bitcoin"]
+    assert [row["token_symbol"] for row in limited["tokens"]] == ["USDC", "WETH", "WBTC"]
+    for section in ("chains", "categories", "tokens"):
+        assert [row["share_tvl"] for row in limited[section]] == [1500 / 2200, 400 / 2200, 200 / 2200]
+
+    response = client.get("/api/composition", params={"universe": "raw", "min_tvl_usd": 2201})
+    empty = response.raise_for_status().json()
+    assert empty["summary"] == {"vaults": 0, "total_tvl_usd": None}
+    assert empty["chains"] == empty["categories"] == empty["tokens"] == []
+
+    response = client.get("/api/composition", params={"universe": "raw"})
+    full = response.raise_for_status().json()
+    zero = next(row for row in full["tokens"] if row["token_symbol"] == "NEGZERO")
+    assert zero["tvl_usd"] == 0 and copysign(1, zero["tvl_usd"]) == -1, zero
+    assert zero["share_tvl"] == 0 and copysign(1, zero["share_tvl"]) == 1, zero
 
 
 def main():
@@ -431,6 +473,7 @@ def main():
                 assert history["vault"]["token_symbol"] == "yvUSD"
                 assert abs(history["points"][-1]["apy_7d"] - 0.1024) < 1e-8
                 assert history["points"][-1]["pps"] > 1.02 ** (112 / 365) * 1.04 ** (7 / 365)
+                check_composition(client, scoped)
                 (OUT / "api-results.json").write_text(
                     json.dumps(
                         {"passed": True, "staking": results, "discover": discover, "core": core, "changes": changes, "missing_parent": missing_history, "locked_history": history, "epoch_allocations": allocations, "pending_allocations": pending_epochs, "legacy_allocations": legacy},

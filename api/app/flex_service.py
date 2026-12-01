@@ -10,11 +10,10 @@ from typing import Literal
 import psycopg
 from psycopg.rows import dict_row
 
-from app.common import _public_error
+from app.common import _public_error, _seconds_since, _utc_iso
 from app.db import connect
 
 WAD = Decimal(10**18)
-FLEX_CHAIN_ID = 1
 FLEX_STALE_AFTER_SECONDS = 2 * 60 * 60
 RATE_SCALE_FALLBACK = Decimal(10**6)
 USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
@@ -29,14 +28,6 @@ CURVE_PEG_POOLS = {
 def _read_cursor() -> Iterator[psycopg.Cursor]:
     with connect(row_factory=dict_row) as conn, conn.cursor() as cur:
         yield cur
-
-
-def _iso(value: datetime | None) -> str | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=UTC)
-    return value.astimezone(UTC).isoformat()
 
 
 def _decimal(value: object | None) -> Decimal:
@@ -57,14 +48,6 @@ def _scope() -> dict[str, object]:
 
 def _redemption_priority_scope() -> dict[str, object]:
     return {"chain_id": 1, "network": "ethereum", "source": "flex_ui_api"}
-
-
-def _age_seconds(value: datetime | None, now: datetime) -> int | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=UTC)
-    return max(0, int((now - value).total_seconds()))
 
 
 def _floor_bucket(value: datetime, interval: Literal["hour", "day"]) -> datetime:
@@ -120,12 +103,12 @@ def _freshness(cur: psycopg.Cursor, now: datetime) -> dict[str, object]:
     reconciliation = cur.fetchone() or {}
     return {
         "data_state": state,
-        "indexed_through": _iso(indexed_through),
+        "indexed_through": _utc_iso(indexed_through),
         "age_seconds": age,
         "stale_after_seconds": FLEX_STALE_AFTER_SECONDS,
         "block_number": int(row["block_number"]) if row.get("block_number") is not None else None,
         "reconciliation_verdict": reconciliation.get("verdict"),
-        "reconciliation_checked_at": _iso(reconciliation.get("checked_at")),
+        "reconciliation_checked_at": _utc_iso(reconciliation.get("checked_at")),
     }
 
 
@@ -189,7 +172,7 @@ def _market_response(row: dict[str, object]) -> dict[str, object]:
             collateral_yield = {
                 "apr": apr,
                 "asset_symbol": row["yield_asset"],
-                "observed_at": _iso(datetime.fromtimestamp(row["yield_ts"], UTC)),
+                "observed_at": _utc_iso(datetime.fromtimestamp(row["yield_ts"], UTC)),
             }
     if has_metrics:
         metrics = {
@@ -219,7 +202,7 @@ def _market_response(row: dict[str, object]) -> dict[str, object]:
         "endorsement_status": str(row["endorsement_status"]),
         "contract_version": str(row["contract_version"]),
         "deployment_block": int(row["deployment_block"]),
-        "deployment_time": _iso(row["deployment_time"]),
+        "deployment_time": _utc_iso(row["deployment_time"]),
         "collateral_token": {
             "address": str(row["collateral_token_address"]),
             "symbol": str(row["collateral_token_symbol"]),
@@ -242,7 +225,7 @@ def _market_response(row: dict[str, object]) -> dict[str, object]:
         "collateral_yield": collateral_yield,
         "has_market_peg": (row["collateral_token_address"], row["borrow_token_address"]) in CURVE_PEG_POOLS,
         "latest_block_number": int(row["latest_block_number"]) if row.get("latest_block_number") else None,
-        "latest_block_time": _iso(row.get("latest_block_time")),
+        "latest_block_time": _utc_iso(row.get("latest_block_time")),
     }
 
 
@@ -389,8 +372,8 @@ def _redemption_priority_response(
         if isinstance(idle_value, str) and idle_value.isascii() and idle_value.isdigit()
         else None
     )
-    source_age = _age_seconds(source_block_time if isinstance(source_block_time, datetime) else None, now)
-    fetched_age = _age_seconds(fetched_at if isinstance(fetched_at, datetime) else None, now)
+    source_age = _seconds_since(source_block_time if isinstance(source_block_time, datetime) else None, now)
+    fetched_age = _seconds_since(fetched_at if isinstance(fetched_at, datetime) else None, now)
     last_error = _public_error(row.get("last_error"))
     has_sample = (
         row.get("source_block_number") is not None
@@ -455,12 +438,12 @@ def _redemption_priority_response(
             "source_block_number": (
                 int(row["source_block_number"]) if row.get("source_block_number") is not None else None
             ),
-            "source_block_time": _iso(source_block_time if isinstance(source_block_time, datetime) else None),
+            "source_block_time": _utc_iso(source_block_time if isinstance(source_block_time, datetime) else None),
             "source_age_seconds": source_age,
-            "fetched_at": _iso(fetched_at if isinstance(fetched_at, datetime) else None),
+            "fetched_at": _utc_iso(fetched_at if isinstance(fetched_at, datetime) else None),
             "fetched_age_seconds": fetched_age,
             "stale_after_seconds": FLEX_STALE_AFTER_SECONDS,
-            "last_attempted_at": _iso(attempted_at if isinstance(attempted_at, datetime) else None),
+            "last_attempted_at": _utc_iso(attempted_at if isinstance(attempted_at, datetime) else None),
             "last_error": last_error,
         },
     }
@@ -508,11 +491,11 @@ def _trove_health_response(
     source_block_time = row.get("source_block_time")
     fetched_at = row.get("fetched_at")
     attempted_at = row.get("attempted_at")
-    source_age = _age_seconds(
+    source_age = _seconds_since(
         source_block_time if isinstance(source_block_time, datetime) else None,
         now,
     )
-    fetched_age = _age_seconds(fetched_at if isinstance(fetched_at, datetime) else None, now)
+    fetched_age = _seconds_since(fetched_at if isinstance(fetched_at, datetime) else None, now)
     last_error = _public_error(row.get("last_error"))
     has_sample = (
         row.get("source_block_number") is not None
@@ -582,14 +565,14 @@ def _trove_health_response(
             "source_block_number": (
                 int(row["source_block_number"]) if row.get("source_block_number") is not None else None
             ),
-            "source_block_time": _iso(
+            "source_block_time": _utc_iso(
                 source_block_time if isinstance(source_block_time, datetime) else None
             ),
             "source_age_seconds": source_age,
-            "fetched_at": _iso(fetched_at if isinstance(fetched_at, datetime) else None),
+            "fetched_at": _utc_iso(fetched_at if isinstance(fetched_at, datetime) else None),
             "fetched_age_seconds": fetched_age,
             "stale_after_seconds": FLEX_STALE_AFTER_SECONDS,
-            "last_attempted_at": _iso(
+            "last_attempted_at": _utc_iso(
                 attempted_at if isinstance(attempted_at, datetime) else None
             ),
             "last_error": last_error,
@@ -683,9 +666,9 @@ def flex_market_history_response(
     rate_scale = _decimal(scale_row.get("one_pct_raw")) * Decimal(100) or RATE_SCALE_FALLBACK
     points = [
         {
-            "sampled_at": _iso(row["sampled_at"]),
+            "sampled_at": _utc_iso(row["sampled_at"]),
             "block_number": int(row["block_number"]),
-            "block_time": _iso(row["block_time"]),
+            "block_time": _utc_iso(row["block_time"]),
             "collateral_usd": _usd(row["collateral_usd_e18"]),
             "debt_usd": _usd(row["debt_usd_e18"]),
             "deposits_usd": _usd(row["deposits_usd_e18"]),
@@ -709,7 +692,7 @@ def flex_market_history_response(
         "filters": {"days": days, "interval": interval},
         "freshness": freshness,
         "coverage": {
-            "requested_start": _iso(requested_start),
+            "requested_start": _utc_iso(requested_start),
             "first_point_at": points[0]["sampled_at"] if points else None,
             "latest_point_at": points[-1]["sampled_at"] if points else None,
             "points": len(points),
@@ -859,7 +842,7 @@ def flex_activity_response(
                 "market_label": str(row["market_label"]),
                 "contract_version": str(row["contract_version"]),
                 "block_number": int(row["block_number"]),
-                "block_time": _iso(row["block_time"]),
+                "block_time": _utc_iso(row["block_time"]),
                 "tx_hash": str(row["tx_hash"]),
                 "log_index": int(row["log_index"]),
                 "event": str(row["event_name"]),

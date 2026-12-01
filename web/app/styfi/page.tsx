@@ -4,7 +4,7 @@ import { StakingSourceNote } from "../components/source-notes";
 
 import { Suspense, useMemo } from "react";
 import { explorerAddressUrl, explorerTxUrl, formatPct, formatUtcDateTime } from "../lib/format";
-import { ShareMeter, TrendStrips } from "../components/visuals";
+import { ShareMeter, TrendStrips } from "../components/visuals/panels";
 import { TableWrap } from "../components/table-wrap";
 import { KpiGridSkeleton, TableSkeleton } from "../components/skeleton";
 import { DataLoadError } from "../components/error-state";

@@ -35,7 +35,7 @@ from .config import (
     YVUSD_ADDRESS,
 )
 from .db_state import _assert_snapshot_size_guard, _complete_run, _insert_run
-from .eth import _first_present, _normalize_vault, _parse_chain_id
+from .eth import _first_present, _normalize_vault, _to_int_or_none
 from .http import request
 
 LAST_CLEANUP_AT: datetime | None = None
@@ -70,8 +70,8 @@ def _normalize_kong_snapshot(vaults: list[dict]) -> list[dict]:
         raw_address = _first_present(vault, ("address", "vaultAddress", "vault_address"))
         vault_address = str(raw_address or "").strip().lower()
         raw_chain_id = _first_present(vault, ("chainID", "chainId", "chain_id"))
-        chain_id = _parse_chain_id(raw_chain_id)
-        if not vault_address or chain_id is None:
+        chain_id = _to_int_or_none(raw_chain_id)
+        if not vault_address or not chain_id:
             raise ValueError("Kong REST record is missing a valid chain ID or vault address")
         if str(vault.get("origin") or "") != "yearn":
             raise ValueError(f"Kong REST record has unexpected origin for {chain_id}:{vault_address}")

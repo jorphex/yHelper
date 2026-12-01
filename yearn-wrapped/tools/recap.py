@@ -10,6 +10,7 @@ Usage: uv run python tools/recap.py 0x... [--year 2026] [--out data]
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from itertools import chain
 import statistics
 
 import datetime as dt
@@ -901,6 +902,7 @@ def build_payload(address: str, year: int, client: httpx.Client) -> dict:
     now_ts = int(time.time())
     year_end = int(dt.datetime(year + 1, 1, 1, tzinfo=dt.timezone.utc).timestamp())
     end_ts = min(now_ts, year_end - 1)
+    period_end = dt.datetime.fromtimestamp(end_ts, dt.timezone.utc)
     address = address.lower()
 
     deposits = fetch_events(client, "Deposit", "owner", address)
@@ -910,8 +912,13 @@ def build_payload(address: str, year: int, client: httpx.Client) -> dict:
     if not (deposits or withdrawals or transfers_out or transfers_in):
         raise NoHistoryError("No indexed Yearn history")
 
-    for row in deposits + withdrawals + transfers_in + transfers_out:
+    for row in chain(deposits, withdrawals, transfers_in, transfers_out):
         row["positionKey"] = positions.key(row)
+    first_row = min(
+        chain(deposits, withdrawals, transfers_in, transfers_out),
+        key=lambda row: row["blockTimestamp"],
+    )
+    first_event = first_row["blockTimestamp"]
     per_in = [t for t in transfers_in if start_ts <= t["blockTimestamp"] <= end_ts]
     per_out = [t for t in transfers_out if start_ts <= t["blockTimestamp"] <= end_ts]
     opening, timelines = positions.timelines(
@@ -946,12 +953,11 @@ def build_payload(address: str, year: int, client: httpx.Client) -> dict:
     year_date = f"{year}-01-01"
     valuation_points = []
     if hist and hist.get("dataPoints"):
+        end_date = period_end.date().isoformat()
         pts = [
             p
             for p in hist["dataPoints"]
-            if p["date"] >= year_date
-            and p["date"]
-            <= dt.datetime.fromtimestamp(end_ts, dt.timezone.utc).date().isoformat()
+            if year_date <= p["date"] <= end_date
         ]
         for p in pts:
             ts = int(
@@ -979,14 +985,6 @@ def build_payload(address: str, year: int, client: httpx.Client) -> dict:
     human = positions.human
     all_vaults = sorted(set(timelines) | set(deposits_by_vault))
     chains_used = sorted({positions.identity(v)["chainId"] for v in all_vaults})
-    first_event = min(
-        (
-            e["blockTimestamp"]
-            for e in deposits + withdrawals + transfers_in + transfers_out
-        ),
-        default=None,
-    )
-
     # Daily PPS and actual underlying prices; bounded upstream concurrency.
     def series_for(position):
         return position, (
@@ -1193,32 +1191,24 @@ def build_payload(address: str, year: int, client: httpx.Client) -> dict:
 
     # The first onchain move, described rather than dated: what it was, into what,
     # on which chain. The deck has a date and no story without this.
-    first_row = min(
-        deposits + withdrawals + transfers_in + transfers_out,
-        key=lambda e: e["blockTimestamp"],
-        default=None,
-    )
-    first_detail = None
-    if first_row:
-        is_transfer = "value" in first_row and "assets" not in first_row
-        first_vault = first_row["positionKey"]
-        first_meta = vault_meta.get(first_vault) or {}
-        first_raw = None if is_transfer else first_row.get("assets")
-        first_chain = int(first_row["chainId"])
-        first_detail = {
-            "kind": "transfer"
-            if is_transfer
-            else ("withdraw" if first_row in withdrawals else "deposit"),
-            "direction": "out" if first_row in transfers_out else "in",
-            **positions.identity(first_vault),
-            "vaultLabel": vault_label_of(first_vault),
-            "chainId": first_chain,
-            "chain": CHAIN_NAMES.get(first_chain, f"chain-{first_chain}"),
-            "symbol": vault_symbols.get(first_vault),
-            "underlying": round(human(first_raw, first_meta.get("assetDecimals")), 6)
-            if human(first_raw, first_meta.get("assetDecimals")) is not None
-            else None,
-        }
+    is_transfer = "value" in first_row and "assets" not in first_row
+    first_vault = first_row["positionKey"]
+    first_meta = vault_meta.get(first_vault) or {}
+    first_raw = None if is_transfer else first_row.get("assets")
+    first_underlying = human(first_raw, first_meta.get("assetDecimals"))
+    first_identity = positions.identity(first_vault)
+    first_chain = first_identity["chainId"]
+    first_detail = {
+        "kind": "transfer"
+        if is_transfer
+        else ("withdraw" if first_row in withdrawals else "deposit"),
+        "direction": "out" if first_row in transfers_out else "in",
+        **first_identity,
+        "vaultLabel": vault_label_of(first_vault),
+        "chain": CHAIN_NAMES.get(first_chain, f"chain-{first_chain}"),
+        "symbol": vault_symbols.get(first_vault),
+        "underlying": round(first_underlying, 6) if first_underlying is not None else None,
+    }
 
     user_change_pct = (
         round((valuation_points[-1][1] / valuation_points[0][1] - 1) * 100, 2)
@@ -1408,9 +1398,7 @@ def build_payload(address: str, year: int, client: httpx.Client) -> dict:
     # degrades to absent rather than to invented.
     # Partial years claim only covered months: a recap built in October must not
     # narrate November.
-    end_month = dt.datetime.fromtimestamp(end_ts, dt.timezone.utc).month
-    phase_rows = phases_of(activity_rows, last_month=end_month)
-    q_phases = None
+    phase_rows = phases_of(activity_rows, last_month=period_end.month)
     # Absent days count any move: a transfer-funded wallet that never called
     # deposit() still showed up on its transfer day. Vault-traffic rhythm keeps
     # its own, narrower activeDays for the "how you move" card.
@@ -1666,7 +1654,7 @@ def build_payload(address: str, year: int, client: httpx.Client) -> dict:
             "phases": {
                 "list": phase_rows or [],
                 "isComplete": bool(phase_rows),
-                "quip": q_phases,
+                "quip": None,
             },
             "verdict": verdict,
         },

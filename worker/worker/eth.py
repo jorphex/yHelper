@@ -62,10 +62,6 @@ def _has_raw_numeric_value(value: object) -> bool:
     return True
 
 
-def _parse_chain_id(value: object) -> int | None:
-    return _to_int_or_none(value) or None
-
-
 def _to_int_or_none(value: object) -> int | None:
     if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
         return None
@@ -115,19 +111,15 @@ def _chain_label(chain_id: int) -> str:
     return CHAIN_LABELS.get(chain_id, str(chain_id))
 
 
-def _explorer_base_url(chain_id: int) -> str | None:
-    return EXPLORER_BASE_URLS.get(chain_id)
-
-
 def _explorer_tx_url(chain_id: int, tx_hash: str) -> str | None:
-    base = _explorer_base_url(chain_id)
+    base = EXPLORER_BASE_URLS.get(chain_id)
     if not base:
         return None
     return f"{base}/tx/{tx_hash}"
 
 
 def _explorer_address_url(chain_id: int, address: str) -> str | None:
-    base = _explorer_base_url(chain_id)
+    base = EXPLORER_BASE_URLS.get(chain_id)
     if not base:
         return None
     return f"{base}/address/{address}"

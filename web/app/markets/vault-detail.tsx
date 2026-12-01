@@ -6,11 +6,9 @@ import { useEffect, useState } from "react";
 import { VaultSourceNote } from "../components/source-notes";
 import { useVaultHistory } from "../hooks/use-vault-history";
 import { HttpError } from "../lib/fetch-json";
-import { chainLabel, formatPct, formatUsd, formatUsdCompact, shortVaultLabel, yearnVaultUrl } from "../lib/format";
+import { chainLabel, formatPct, formatUsd, formatUsdCompact, formatUtcDay, shortVaultLabel, yearnVaultUrl } from "../lib/format";
 import { vaultReturnUrl } from "../lib/vault-navigation";
 import { VaultChart } from "./vault-chart";
-
-const utcDate = (timestamp: number) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(timestamp * 1000);
 
 export function VaultDetail({ chainId, address }: { chainId: number; address: string }) {
   const search = useSearchParams();
@@ -62,8 +60,8 @@ export function VaultDetail({ chainId, address }: { chainId: number; address: st
     </section> : <>
       <dl className="vault-metrics" aria-label="Vault snapshot">
         <div><dt>Estimated APY</dt><dd>{isLoading ? "—" : formatPct(data?.vault.est_apy)}</dd></div>
-        <div><dt>7d realized APY <span className="vault-metric-date">{latestPps ? `· ${utcDate(latestPps.timestamp)}` : ""}</span></dt><dd>{isLoading ? "—" : formatPct(latestPps?.apy_7d)}</dd></div>
-        <div><dt>TVL <span className="vault-metric-date">{latestTvl ? `· ${utcDate(latestTvl.timestamp)}` : ""}</span></dt><dd>{isLoading ? "—" : <><span className="vault-tvl-full">{formatUsd(latestTvl?.tvl_usd)}</span><span className="vault-tvl-compact">{formatUsdCompact(latestTvl?.tvl_usd)}</span></>}</dd></div>
+        <div><dt>7d realized APY <span className="vault-metric-date">{latestPps ? `· ${formatUtcDay(latestPps.timestamp)}` : ""}</span></dt><dd>{isLoading ? "—" : formatPct(latestPps?.apy_7d)}</dd></div>
+        <div><dt>TVL <span className="vault-metric-date">{latestTvl ? `· ${formatUtcDay(latestTvl.timestamp)}` : ""}</span></dt><dd>{isLoading ? "—" : <><span className="vault-tvl-full">{formatUsd(latestTvl?.tvl_usd)}</span><span className="vault-tvl-compact">{formatUsdCompact(latestTvl?.tvl_usd)}</span></>}</dd></div>
       </dl>
       <VaultSourceNote source={data?.source_freshness} />
       <section className="vault-performance" aria-labelledby="vault-performance-title">
@@ -76,7 +74,7 @@ export function VaultDetail({ chainId, address }: { chainId: number; address: st
         {isLoading ? <div className="vault-chart-loading" role="status"><span className="skeleton" /><span className="skeleton" /><span className="skeleton" /><span className="sr-only">Loading vault history…</span></div> : data?.points.length ? <VaultChart points={data.points} days={days} asset={data.pps_asset_symbol ?? data.vault.token_symbol} /> : <div className="vault-history-empty">No daily history available yet.</div>}
       </section>
       {data ? <footer className="vault-history-note">
-        <span>Daily samples · UTC{latestPps ? ` · PPS through ${utcDate(latestPps.timestamp)}` : ""}</span>
+        <span>Daily samples · UTC{latestPps ? ` · PPS through ${formatUtcDay(latestPps.timestamp)}` : ""}</span>
         <a className="external-link-inline" href="https://github.com/yearn/kong/blob/master/docs/outputs.md" target="_blank" rel="noopener noreferrer">Source: Kong</a>
         {historyNotes ? <span role="status">{historyNotes} <button className="vault-text-button" disabled={isFetching || retryWait > 0} onClick={() => refetch()}>{retryLabel}</button></span> : null}
       </footer> : null}

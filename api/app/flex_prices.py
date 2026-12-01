@@ -4,8 +4,9 @@ import time
 
 from fastapi import HTTPException
 
+from app.common import _utc_iso
 from app.flex_performance import Archive, CoverageError
-from app.flex_service import CURVE_PEG_POOLS, _iso, _read_cursor
+from app.flex_service import CURVE_PEG_POOLS, _read_cursor
 
 
 def flex_market_peg_response(market_address: str) -> dict[str, object] | None:
@@ -45,5 +46,5 @@ def flex_market_peg_response(market_address: str) -> dict[str, object] | None:
         "usdc_per_token": quote / 10**6,
         "pool_address": address,
         "block_number": block,
-        "block_time": _iso(row["block_time"]),
+        "block_time": _utc_iso(row["block_time"]),
     }

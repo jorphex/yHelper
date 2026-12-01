@@ -111,6 +111,14 @@ def _market_filter_sql(alias: str) -> str:
     return f"(%(market)s = 'all' OR ({market_sql}) = %(market)s)"
 
 
+def _utc_iso(ts: datetime | None) -> str | None:
+    if ts is None:
+        return None
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=UTC)
+    return ts.astimezone(UTC).isoformat()
+
+
 def _seconds_since(ts: datetime | None, now: datetime) -> int | None:
     if ts is None:
         return None

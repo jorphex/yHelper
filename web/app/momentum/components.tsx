@@ -33,7 +33,6 @@ export function MoverTable({ title, rows, universe, market, window, compact, dir
     delta: (row) => row.delta_apy ?? Number.NEGATIVE_INFINITY,
   });
   const visibleRows = expanded ? sortedRows : sortedRows.slice(0, 5);
-  const windowLabel = window === "24h" ? "24h" : window;
   return (
     <>
       <div className="card-header"><h2 className="card-title">{title}</h2></div>
@@ -41,8 +40,8 @@ export function MoverTable({ title, rows, universe, market, window, compact, dir
         <th aria-sort={sort.key === "vault" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}><button className="th-button" onClick={() => setSort(toggleSort(sort, "vault"))}>Vault {sortIndicator(sort, "vault")}</button></th>
         <th className="mobile-secondary-column" aria-sort={sort.key === "chain" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}><button className="th-button" onClick={() => setSort(toggleSort(sort, "chain"))}>Chain {sortIndicator(sort, "chain")}</button></th>
         <th className="numeric" aria-sort={sort.key === "tvl" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}><button className="th-button" onClick={() => setSort(toggleSort(sort, "tvl"))}>TVL {sortIndicator(sort, "tvl")}</button></th>
-        <th className="numeric" data-mobile-label="Current" aria-sort={sort.key === "current" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}><button className="th-button" onClick={() => setSort(toggleSort(sort, "current"))}>Current {windowLabel} APY {sortIndicator(sort, "current")}</button></th>
-        <th className="numeric mobile-secondary-column" aria-sort={sort.key === "previous" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}><button className="th-button" onClick={() => setSort(toggleSort(sort, "previous"))}>Prior {windowLabel} APY {sortIndicator(sort, "previous")}</button></th>
+        <th className="numeric" data-mobile-label="Current" aria-sort={sort.key === "current" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}><button className="th-button" onClick={() => setSort(toggleSort(sort, "current"))}>Current {window} APY {sortIndicator(sort, "current")}</button></th>
+        <th className="numeric mobile-secondary-column" aria-sort={sort.key === "previous" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}><button className="th-button" onClick={() => setSort(toggleSort(sort, "previous"))}>Prior {window} APY {sortIndicator(sort, "previous")}</button></th>
         <th className="numeric" data-mobile-label="Change" aria-sort={sort.key === "delta" ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}><button className="th-button" onClick={() => setSort(toggleSort(sort, "delta"))}>Change {sortIndicator(sort, "delta")}</button></th>
       </tr></thead><tbody>
         {sortedRows.length === 0 ? <tr><td colSpan={6} className="muted">No {title.toLowerCase()} in this window.</td></tr> : visibleRows.map((row) => {

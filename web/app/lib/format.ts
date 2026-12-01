@@ -1,4 +1,4 @@
-export const CHAIN_NAMES: Record<number, string> = {
+const CHAIN_NAMES: Record<number, string> = {
   1: "Ethereum",
   10: "Optimism",
   56: "BNB Chain",
@@ -28,26 +28,12 @@ const CHAIN_COMPACT_NAMES: Record<number, string> = {
   1: "ETH",
   10: "OP",
   56: "BNB",
-  100: "Gnosis",
-  137: "Polygon",
-  146: "Sonic",
-  250: "Fantom",
-  252: "Fraxtal",
   324: "zkSync",
-  8453: "Base",
-  42161: "Arbitrum",
-  43114: "Avalanche",
-  59144: "Linea",
-  81457: "Blast",
-  534352: "Scroll",
-  747474: "Katana",
 };
 
 export function compactChainLabel(chainId: number | null | undefined, compact = false): string {
-  const label = chainLabel(chainId);
-  if (!compact) return label;
-  if (chainId === null || chainId === undefined) return label;
-  return CHAIN_COMPACT_NAMES[chainId] ?? label;
+  if (compact && chainId != null) return CHAIN_COMPACT_NAMES[chainId] ?? chainLabel(chainId);
+  return chainLabel(chainId);
 }
 
 export function formatPct(value: number | null | undefined, digits = 2, isLoading = false): string {
@@ -76,30 +62,33 @@ export function deltaArrow(value: number | null | undefined): string {
   return "→";
 }
 
-export function formatUsd(value: number | null | undefined, digits = 0, isLoading = false): string {
-  if (isLoading) {
-    return "Loading…";
-  }
-  if (value === null || value === undefined) {
-    return "n/a";
-  }
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: digits,
-  }).format(value);
+const USD_FORMATTER = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 0,
+});
+const USD_COMPACT_FORMATTER = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 1,
+});
+
+export function formatUsd(value: number | null | undefined): string {
+  return value == null ? "n/a" : USD_FORMATTER.format(value);
 }
 
 export function formatUsdCompact(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return "n/a";
   }
-  return new Intl.NumberFormat("en-US", {
-    notation: "compact",
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 1,
-  }).format(value);
+  return USD_COMPACT_FORMATTER.format(value);
+}
+
+const UTC_DAY_FORMATTER = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+export function formatUtcDay(timestamp: number): string {
+  return UTC_DAY_FORMATTER.format(timestamp * 1000);
 }
 
 const UTC_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
