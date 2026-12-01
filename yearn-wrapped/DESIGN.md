@@ -1,76 +1,77 @@
 # Yearn Wrapped design
 
-A seasonal wallet story for Yearn users: a quiet landing poster, a bright 3D Yearn symbol, then a deck built around specific facts. Keep entry simple, copy short and financial meaning precise. [BUILD.md](BUILD.md) defines data, startup timing and verification; this file defines the visual and interaction constraints.
+Yearn Wrapped opens with a single viewport for wallet entry. After lookup, the recap shows one main fact per slide. The design uses Yearn typography and marks, restrained motion, and charts tied to the payload. See the [build and verification guide](BUILD.md) and the [payload and service reference](REFERENCE.md).
 
 ## Typography and brand
 
-- Use the shipped Yearn fonts: Aeonik Regular/Bold for display and body, Aeonik Mono Regular/Bold for data, labels and addresses. System fonts are a bounded startup/failure fallback, not a new brand choice.
-- Typography is fluid, not one fixed size scale. Current main headlines use `clamp(46px, …, 104px)`, supporting slide statements 19–27px, and ordinary supporting copy about 14–21px. Labels/chart ticks are smaller (roughly 10–13px); do not put essential explanations in microcopy.
-- Reserve uppercase and wide tracking for short mono topic/data labels. Headlines use tight tracking, usually −0.02em to −0.03em; body copy remains sentence case. Protect descenders and wrapping at narrow widths.
-- Headers and PNGs use the same `site/assets/yearn-wrapped-lockup.svg`, never separately sized symbols or live wordmarks. It preserves the official Yearn symbol/wordmark paths and spacing. “wrapped” uses Aeonik Bold with matched lowercase height and baseline; this weight is a product choice, not a Yearn brand requirement. Site height is 24px; export height is 32px. Rebuild with `tools/build_brand.py` and the official SVG.
-- The hero and loader extrude `yearn-symbol-contour.json`, reconstructed from the official symbol PNG. Keep the dense circular contour and verify its silhouette with `tools/verify_symbol_contour.py`; shading cannot repair incorrect geometry.
-
-## Color and surfaces
-
-| Role | Current tokens |
+| Element | Treatment |
 | --- | --- |
-| Base / primary text | `#0a0a0a` / `#fafafa` |
-| Secondary / muted text | `#a0a0a0` / `#8b93a1` |
-| Yearn action blue / soft blue | `#0657e9` / `#3b82f6` |
-| Teal / purple | `#2dd4bf` / `#a855f7` |
-| Positive / negative / warning | Green / `#f87171` / `#fbbf24`, with component-specific green shades |
-| Hairlines | White at 0.06, 0.10 or 0.15 opacity |
+| Display and body text | Aeonik Regular or Bold. |
+| Values, labels, and addresses | Aeonik Mono Regular or Bold. |
+| Main headline | `clamp(46px, 7.2vw, 104px)` on the landing page and `clamp(46px, 7.6vw, 104px)` in replay. Tracking is usually between `-0.03em` and `-0.02em`. |
+| Supporting slide statement | 19 to 27 px. |
+| Supporting and label text | About 14 to 21 px for body copy and 10 to 13 px for short labels and chart ticks. |
 
-Use hierarchy, size and spacing before reducing text opacity. Contrast must hold against the actual composited background: ordinary text ≥4.5:1, large text ≥3:1. Flat-token ratios are not proof over an animated scene; gradient text needs visual review as well as automated checks. Meaning cannot depend on color alone.
+Reserve uppercase and wide tracking for short mono labels. Keep headlines and body copy in sentence case. Keep essential explanations at body size. Check wraps and descenders at narrow widths. System fonts cover startup and font failures.
 
-Keep surfaces restrained and the active slide borderless. The landing entry panel is a deliberate exception: an 18px radius, subtle tint, hairline, depth shadow and pointer highlight group the wallet controls. The sparkline panel uses a 14px radius, tint and hairline without a wide shadow. Inputs/main buttons use 12px radii; share icons use 6px; chips may be pills. Chart bars, stamps and utility controls have their own smaller radii. Do not impose an inaccurate universal radius scale.
+The header and PNGs use the same [Yearn Wrapped lockup](site/assets/yearn-wrapped-lockup.svg). The SVG retains the official Yearn symbol, wordmark paths, and spacing. The added “wrapped” uses Aeonik Bold, with a matching lowercase height and baseline. The lockup is 24 px high on the site and 32 px high in exports. See [brand asset regeneration](BUILD.md#regenerate-brand-or-cohort-assets).
 
-Glow has specific jobs: the main action's blue shadow, hero metal highlights/bloom, atmospheric depth and the deck's subdued scene wash. The status dot has a static teal shadow. Do not add floating decorative glows, pulsing status indicators, a circular launch burst or a second scene flare.
+The hero and loader extrude [the traced Yearn symbol](site/assets/yearn-symbol-contour.json). The dense ring contour preserves the silhouette of the official PNG.
 
-Display gradients are intentional: the landing headline uses a subtle blue shimmer; deck hero figures fade from primary text into the card's scene color. Keep them off small/body text. Chart gradients and direction colors come from the shared chart logic, not a separately invented export palette.
+## Color and layout
 
-No decorative grids, accent side-stripes, icon tiles above headings, nested dashboard-card stacks, generic blob art, glass walls, cream/beige theme or neon/purple-to-blue backdrop. The Yearn symbol is the illustration; data earns the remaining graphics.
+| Role | Token or treatment |
+| --- | --- |
+| Base and primary text | `#0a0a0a` and `#fafafa` |
+| Secondary and muted text | `#a0a0a0` and `#8b93a1` |
+| Yearn action blue and soft blue | `#0657e9` and `#3b82f6` |
+| Teal and purple | `#2dd4bf` and `#a855f7` |
+| Positive, negative, and warning | Component-specific greens, `#f87171`, and `#fbbf24` |
+| Hairlines | White at 0.06, 0.10, or 0.15 opacity |
 
-## Composition and reading
+Use type size, weight, and spacing to set priorities. Measure contrast against the rendered background. Ordinary text needs at least 4.5:1 and large text needs 3:1. Review gradient text over the animated scene. Labels and shapes carry meaning alongside color. [WCAG minimum contrast](https://www.w3.org/TR/WCAG22/#contrast-minimum).
 
-The landing is one viewport with headline, short supporting copy and wallet/address entry. No tutorial sections, scroll narrative, extra eyebrow or decorative section numbering. Keep the symbol away from the copy, especially in portrait: it becomes a smaller emblem above the text rather than a large object behind it.
+The active slide has no outer border. The wallet entry panel uses an 18 px radius, tint, hairline, shadow, and pointer highlight to group its controls. The sparkline panel uses a 14 px radius, tint, and hairline. Inputs and main buttons use 12 px radii. Share buttons use 6 px radii. Chips, bars, and utility controls use their own geometry.
 
-The deck has separate header, slide and action-footer rows. Short cards center; dense cards scroll within the available area. Never cover content with controls. The active card rests straight. Center title and sticker on independent, adjacent rows so a sticker cannot displace the title. Stats share centered column axes and value/label tracks; comparative list rows may retain left/right columns. Holding windows use MM/DD–MM/DD alongside the other stats.
+Use glow for the primary action, the hero's metallic highlights, and the scene behind the deck. The status dot has a static teal shadow. The landing headline uses a blue shimmer. Large slide figures fade from primary text into the scene color. Body text stays solid. Charts and exports use the shared chart palette.
 
-Each card needs one clear subject and a dominant fact or graphic. Charts, monthly activity and hourly bars use payload values. When context is unavailable, show an honest non-monetary state or omit the card. The final card is a useful recap: eligible estimated yield, otherwise longest hold or vault count, supporting counts and period context.
+The landing contains the headline, supporting copy, and wallet or address entry. Place the symbol clear of the text. In portrait, use the smaller emblem above the copy. Keep the landing within one viewport. Let the Yearn symbol provide the illustration and use charts for data. Keep decorative grids, accent stripes, icon tiles, nested cards, and extra scene flares out of the layout.
 
-## Motion and atmosphere
+## Slide composition
 
-- Present a complete landing frame. The scene, UI and fonts resolve within the budgets in BUILD.md; once a static fallback is visible, do not replace it with late 3D. No staged text entrance while the background is already showing.
-- `site/motion.js` shares one loop for DOM pointer springs; hero, background and loader rendering have separate loops. Current magnetic controls move at most 3px within a 56px reach. The entry panel tilts at most ±1° with 4px lift. Fine-pointer/hover input only; touch and reduced motion get neither.
-- Only the symbol and its glint respond to the cursor. Keep the camera, full canvas, particle field and aurora anchored. Their ambient drift may continue independently. Gentle symbol oscillation replaces full spins.
-- The landing layers aurora, particles, extruded symbol/bloom and DOM UI, with a vignette protecting the copy. No orbit rings. Current landing particle opacity is 0.38 and aurora intensity is 0.36 desktop/0.28 portrait. Portrait symbol placement uses scale 0.3, y 1.62, z −1.2. Judge legibility on rendered devices, not these numbers alone.
-- Landing particles use soft radial sprites. Replay uses tiny dim canvas points and a scene wash; neither background may compete with the numbers. Avoid introducing conspicuous square/confetti particles.
-- The hero composer uses a multisampled half-float target with four samples to retain silhouette antialiasing through bloom.
-- Landing flight and replay arrival share one subdued linear atmosphere. Cover before navigation; release promptly over the atmospheric loader or a cached recap. Prepare the loader renderer after the cover fade to avoid a GPU hitch. No detached glow, second zoom or black loading panel.
-- The loading slot holds a Yearn mark until the real 3D bounce is ready. Do not restore the old spinner. Keep rendering during a visible fade, then dispose, including cancelled late resources. This loading bounce is intentional; controls do not bounce for decoration.
-- Slide swaps may settle with a short vertical/scale/blur transition and restrained internal staggering; readable cards stay level. Animation must not change metric meaning or chart scale. Exports use final values immediately.
-- Reduced motion disables continuous graphics, shimmer, traveling/blurred transitions, count-ups, magnetic pull and tilt. Still frames and short opacity fades remain. Use Three.js/GLSL and the existing springs; do not add a motion library for effects already covered here.
+The deck separates the header, slide, and action footer into rows. Short cards center. Dense cards scroll within the available height. Keep controls clear of slide content.
 
-## Actions and sharing
+The active slide rests level. Center the title and sticker on separate rows. Center stat columns and align their values and labels. Comparison rows can use left and right columns. Show holding windows as `MM/DD–MM/DD`.
 
-Copy/save/post are compact 44px square icon buttons with a hairline and 6px radius, no tinted tile, shadow or permanent text row. SVG icons, hover titles and accessible names identify the actions; a check and live announcement confirm success. Keep class names neutral so social-button filters do not hide the controls.
+Give each card one subject and one dominant fact or graphic. Monthly and hourly charts use payload values. If a monetary metric is unavailable, show a non-monetary state or omit the card. The final card leads with eligible estimated yield, longest hold, or vault count, in that priority order. Include supporting counts and the period.
 
-Disable every export/share action on the identity card, including synthetic-click handlers. Other cards omit raw addresses and wallet query parameters from exported images/captions; the underlying financial facts can still identify a wallet. Preserve keyboard navigation, focus rings, horizontal swipe and vertical content scrolling without accidental slide changes.
+## Motion
 
-PNG exports must retain the matching logo, scene and semantic colors, typography, independently centered title/sticker, complete supporting stats and material qualifiers. Monthly/hourly graphics read raw data, not current animation heights. Slide and image charts share scales; disclose square-root or independent scales wherever applicable. The ETH export deliberately reduces density to its headline, chart and two facts. The final export summarizes the recap rather than displaying a generic goodbye.
+- Reveal the landing UI and its selected background together. Keep any static or font fallback selected at startup for that page load. [Startup time limits](REFERENCE.md#startup-and-replay).
+- Use the shared DOM pointer loop in [`site/motion.js`](site/motion.js). The hero, background, and loader have separate render loops. Magnetic controls move at most 3 px within 56 px. The entry panel tilts at most ±1° and lifts at most 4 px. Both effects require a fine pointer with hover.
+- Limit cursor tracking to the symbol and its glint. Keep the camera, canvas, particles, and aurora anchored while ambient motion runs. The symbol oscillates gently.
+- Layer the aurora, soft particles, extruded symbol, bloom, and UI. A vignette keeps the copy legible. Landing particle opacity is 0.38. Aurora intensity is 0.36 on desktop and 0.28 in portrait. The portrait symbol uses scale 0.3, y 1.62, and z -1.2. Replay uses dim canvas points and a subdued scene wash.
+- The hero composer uses a multisampled half-float target with four samples. The samples preserve the edge of the symbol through bloom.
+- Use one linear cover for the transition to replay. The cover releases over the loader or a cached recap. Defer WebGL renderer preparation until the cover fades. The loader holds a Yearn mark in place until its 3D bounce is ready. Render through the visible fade, then dispose of resources, including any that arrive after cancellation.
+- Keep slide swaps short and let content settle level. A small vertical, scale, or blur transition can stagger content. Charts keep their final scales throughout. Exports use final values immediately.
+- Under reduced motion, use still graphics, immediate values, and short opacity fades. Disable shimmer, continuous graphics, travel, blur, magnetic pull, and tilt. Use the existing Three.js, GLSL, and spring code.
+
+## Actions and exports
+
+Copy, save, and post use 44 px square icon buttons with a hairline and 6 px radius. Give each button an accessible name and hover title. Confirm success with a check and a live announcement. Keep class names neutral to avoid social-button filters. Preserve keyboard navigation, focus rings, deliberate horizontal swipes, and vertical scrolling.
+
+The identity card disables sharing in both the controls and event handlers. Other cards omit raw addresses and wallet query parameters from images and captions. Exported financial facts may still identify a wallet.
+
+The PNG uses the same lockup, typography, scene, semantic colors, centered title and sticker, and material qualifiers as the slide. Include complete supporting stats. Monthly and hourly charts use raw values. Share chart scales between slides and PNGs. State where the charts use independent or square-root scales. The ETH PNG keeps its headline, chart, and two supporting facts.
 
 ## Copy
 
-- Prefer numbers, dates and vault labels to claims. One idea per sentence; keep secondary copy short enough to scan. No tutorial-like explanation blocks.
-- Keep definitions in BUILD.md/payload fields; retain brief “estimated”, incomplete-coverage and partial-year qualifiers where they change the meaning.
-- Quips may be playful and affectionate when supported by facts. Never turn missing data into a loss, incident or zero, or claim population percentiles from active-wallet medians.
-- No “supercharge”, “world-class”, “next-gen”, “seamless”, slogan-contrast pairs or user-facing em dashes. Avoid repeating the same helper sentence across visible labels and placeholders; accessible names must still identify controls.
+Use numbers, dates, and vault labels to explain the result. Keep secondary copy short. Keep "estimated", coverage, and partial-year qualifiers where they affect interpretation. Use the [payload definitions](REFERENCE.md#payload) for methodology.
 
-## Review bar
+Base quips on a fact in the payload. Describe missing coverage as missing data. A cohort median describes sampled active wallets. Keep labels, placeholders, and accessible names specific to their controls.
 
-For visual changes, use the browser checks described in BUILD.md and inspect their saved screenshots/PNG pairs. `tests/a11y-check.cjs` checks text contrast/reflow across viewports; it reports gradient text separately and cannot certify every animated frame. Review it visually. Do not depend on private notes or an old audit's “passed” claim.
+## Review criteria
 
-Primary actions should be at least 44px; other targets retain at least a 24px floor. Require visible keyboard focus, reachable cards, no horizontal overflow at 320 CSS px, legible text at zoom and no continuous motion under reduced motion. Verify desktop/mobile, dense and sparse recaps, failure states and export parity. Save repeatable evidence in ignored `data/verification/`.
+Review desktop and mobile with dense and sparse recaps, failure states, and exports. Primary actions need a 44 px target. Other targets have a 24 px minimum. Verify visible keyboard focus, reachable cards, legible zoom, 320 CSS px reflow without horizontal overflow, and still graphics under reduced motion.
 
-References: [Yearn official lockup](https://presskit.yearn.fi/index/logo_black_background.svg), [WCAG contrast](https://www.w3.org/TR/WCAG22/#contrast-minimum), [reflow](https://www.w3.org/TR/WCAG22/#reflow), [keyboard](https://www.w3.org/TR/WCAG22/#keyboard), [target size](https://www.w3.org/TR/WCAG22/#target-size-minimum) and [reduced motion](https://www.w3.org/TR/mediaqueries-5/#prefers-reduced-motion). These are review criteria, not a claim of complete standards conformance.
+Inspect screenshots and slide-to-PNG comparisons. `tests/a11y-check.cjs` checks contrast and reflow across viewports. It reports gradient text separately for visual review. Save evidence under `data/verification/`. [Local verification steps](BUILD.md#verify-with-local-fixtures), [WCAG reflow](https://www.w3.org/TR/WCAG22/#reflow), [keyboard](https://www.w3.org/TR/WCAG22/#keyboard), [target size](https://www.w3.org/TR/WCAG22/#target-size-minimum), [reduced motion](https://www.w3.org/TR/mediaqueries-5/#prefers-reduced-motion).
