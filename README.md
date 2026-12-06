@@ -28,6 +28,15 @@ You need Docker with the Compose plugin. Run the commands from the repository ro
 
 ## Develop and verify
 
-- Run the [dashboard, API, and worker checks](docs/verification.md).
-- Look up [product routes, API behavior, and runtime defaults](docs/reference.md).
-- Build the [Yearn Wrapped wallet recap](yearn-wrapped/BUILD.md).
+```bash
+# Python tests + lint
+uv run --with ruff ruff check --select E4,E7,E9,F api/ worker/ yhelper_shared/
+PYTHONPATH=.:api:worker uv run --no-project --python 3.12 \
+  --with-requirements api/requirements.txt --with-requirements worker/requirements.txt \
+  --with pytest pytest api/tests worker/tests
+
+# Web typecheck + lint (includes CSS design guardrails) + build
+cd web && npx tsc --noEmit && npm run lint && npm run build
+```
+
+API contract is published at `/openapi.json` on the API port. To build the Yearn Wrapped recap, see [yearn-wrapped/BUILD.md](yearn-wrapped/BUILD.md).

@@ -730,7 +730,7 @@
 @container flex-detail (max-width: 58rem) {
   .flex-stat-grid.flex-market-card-details {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
     margin-top: var(--space-5);
   }
 }
