@@ -278,18 +278,16 @@ def _eth_rpc_batch_to_url(
         "POST", rpc_url, json=payload, timeout=ETH_CALL_TIMEOUT_SEC,
         rpc=True, allow_rpc_errors=allow_errors,
     ).json()
-    if not isinstance(body, list):
+    if not isinstance(body, list) or len(body) != len(calls):
         raise ValueError("Unexpected Ethereum RPC batch response")
-    rows = {row.get("id"): row for row in body if isinstance(row, dict)}
-    if len(rows) != len(calls) or len(body) != len(calls):
-        raise ValueError("Incomplete Ethereum RPC batch response")
     results = []
-    for index in range(1, len(calls) + 1):
-        row = rows.get(index)
-        if row is not None and row.get("error") and allow_errors:
+    for index, row in enumerate(body, start=1):
+        if not isinstance(row, dict):
+            raise ValueError(f"Malformed Ethereum RPC batch response id={index}")
+        if row.get("error") and allow_errors:
             results.append(None)
             continue
-        if row is None or "result" not in row:
+        if "result" not in row:
             raise ValueError(f"Missing Ethereum RPC batch response id={index}")
         results.append(row["result"])
     return results

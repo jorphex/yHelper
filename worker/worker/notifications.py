@@ -349,6 +349,7 @@ def _build_harvest_discord_payload(
     conn: psycopg.Connection,
     *,
     row: dict[str, object],
+    vault_meta_cache: dict[tuple[int, str], dict[str, object]] | None = None,
 ) -> tuple[str, dict[str, object]] | None:
     chain_id = int(row["chain_id"])
     destination = _harvest_destination(chain_id)
@@ -360,7 +361,13 @@ def _build_harvest_discord_payload(
     block_time = row["block_time"]
     if not isinstance(block_time, datetime):
         return None
-    meta = _harvest_vault_meta(conn, chain_id=chain_id, vault_address=vault_address)
+    cache_key = (chain_id, vault_address)
+    if vault_meta_cache is not None and cache_key in vault_meta_cache:
+        meta = vault_meta_cache[cache_key]
+    else:
+        meta = _harvest_vault_meta(conn, chain_id=chain_id, vault_address=vault_address)
+        if vault_meta_cache is not None:
+            vault_meta_cache[cache_key] = meta
     vault_symbol = str(meta.get("symbol") or _short_hex(vault_address))
     token_symbol = str(meta.get("token_symbol") or "")
     token_decimals = _to_int_or_none(meta.get("token_decimals"))
@@ -433,6 +440,9 @@ def _styfi_action_color(event_kind: str) -> int:
 def _build_styfi_discord_payload(
     conn: psycopg.Connection,
     row: dict[str, object],
+    *,
+    totals_summary: str | None = None,
+    use_cached_totals: bool = False,
 ) -> tuple[str, dict[str, object]] | None:
     webhook_url = STYFI_DISCORD_DESTINATION.get("webhook_url")
     if not webhook_url:
@@ -461,9 +471,9 @@ def _build_styfi_discord_payload(
             {"name": "\u200b", "value": f"🔗 [View on Explorer]({tx_url})" if tx_url else "Explorer unavailable", "inline": False},
         ],
     }
-    totals_summary = _styfi_totals_summary(conn)
-    if totals_summary:
-        embed["description"] = totals_summary
+    resolved_totals = totals_summary if use_cached_totals else _styfi_totals_summary(conn)
+    if resolved_totals:
+        embed["description"] = resolved_totals
     payload = {
         "username": STYFI_DISCORD_DESTINATION["username"],
         "embeds": [embed],
@@ -476,8 +486,9 @@ def _build_styfi_discord_payload(
 
 def _notify_harvest_rows(conn: psycopg.Connection, rows: list[dict[str, object]]) -> int:
     delivered = 0
+    vault_meta_cache: dict[tuple[int, str], dict[str, object]] = {}
     for row in rows:
-        built = _build_harvest_discord_payload(conn, row=row)
+        built = _build_harvest_discord_payload(conn, row=row, vault_meta_cache=vault_meta_cache)
         if not built:
             continue
         destination_key, payload = built
@@ -495,12 +506,15 @@ def _notify_harvest_rows(conn: psycopg.Connection, rows: list[dict[str, object]]
 
 
 def _notify_styfi_activity_rows(conn: psycopg.Connection, rows: list[dict[str, object]]) -> int:
+    if not rows or not STYFI_DISCORD_DESTINATION.get("webhook_url"):
+        return 0
     delivered = 0
+    totals_summary = _styfi_totals_summary(conn)
     for row in rows:
         account = str(row.get("user_account") or "").lower()
         if account in STYFI_INTERNAL_ACTIVITY_ACCOUNTS:
             continue
-        built = _build_styfi_discord_payload(conn, row)
+        built = _build_styfi_discord_payload(conn, row, totals_summary=totals_summary, use_cached_totals=True)
         if not built:
             continue
         destination_key, payload = built

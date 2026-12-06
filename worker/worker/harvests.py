@@ -91,11 +91,6 @@ def _harvest_sync_state(conn: psycopg.Connection, chain_id: int) -> tuple[int | 
     return cursor, payload, observed_at
 
 
-def _harvest_cursor(conn: psycopg.Connection, chain_id: int) -> int | None:
-    cursor, _, _ = _harvest_sync_state(conn, chain_id)
-    return cursor
-
-
 def _upsert_harvest_sync_state(
     conn: psycopg.Connection,
     *,
@@ -142,6 +137,7 @@ def _parse_harvest_row(
     vault_address: str,
     vault_version: str,
     log: dict[str, object],
+    block_ts_cache: dict[int, int] | None = None,
 ) -> dict[str, object] | None:
     topics = log.get("topics")
     if not isinstance(topics, list) or not topics:
@@ -176,8 +172,13 @@ def _parse_harvest_row(
     if block_number is None or log_index is None:
         return None
     if block_timestamp is None:
-        block = _eth_get_block_for_chain(chain_id, block_number)
-        block_timestamp = _hex_to_int(block.get("timestamp")) if isinstance(block, dict) else None
+        if block_ts_cache is not None and block_number in block_ts_cache:
+            block_timestamp = block_ts_cache[block_number]
+        else:
+            block = _eth_get_block_for_chain(chain_id, block_number)
+            block_timestamp = _hex_to_int(block.get("timestamp")) if isinstance(block, dict) else None
+            if block_ts_cache is not None and block_timestamp is not None:
+                block_ts_cache[block_number] = block_timestamp
     if block_timestamp is None:
         return None
     return {
@@ -415,13 +416,15 @@ class HarvestWssListener(threading.Thread):
                     if opcode == websocket.ABNF.OPCODE_CLOSE:
                         raise RuntimeError("harvest_wss_peer_closed")
                     awaiting_heartbeat = False
-                    heartbeat_at = datetime.now(UTC)
-                    _upsert_harvest_sync_state(
-                        conn, chain_id=self.chain_id, cursor=None, observed_at=heartbeat_at,
-                        payload={"wss_connected": True, "wss_heartbeat_at": heartbeat_at.isoformat()},
-                    )
+                    updated = False
                     if opcode in (websocket.ABNF.OPCODE_TEXT, websocket.ABNF.OPCODE_BINARY):
-                        self._handle_wss_message(conn, contracts, frame.data)
+                        updated = self._handle_wss_message(conn, contracts, frame.data)
+                    if not updated:
+                        heartbeat_at = datetime.now(UTC)
+                        _upsert_harvest_sync_state(
+                            conn, chain_id=self.chain_id, cursor=None, observed_at=heartbeat_at,
+                            payload={"wss_connected": True, "wss_heartbeat_at": heartbeat_at.isoformat()},
+                        )
         finally:
             try:
                 ws.close()
@@ -466,30 +469,30 @@ class HarvestWssListener(threading.Thread):
         conn: psycopg.Connection,
         contracts: dict[str, str],
         raw_message: object,
-    ) -> None:
+    ) -> bool:
         if isinstance(raw_message, bytes):
             raw_message = raw_message.decode("utf-8")
         message = json.loads(raw_message)
-        self._handle_wss_payload(conn, contracts, message)
+        return self._handle_wss_payload(conn, contracts, message)
 
     def _handle_wss_payload(
         self,
         conn: psycopg.Connection,
         contracts: dict[str, str],
         message: object,
-    ) -> None:
+    ) -> bool:
         if not isinstance(message, dict):
-            return
+            return False
         params = message.get("params")
         if not isinstance(params, dict):
-            return
+            return False
         result = params.get("result")
         if not isinstance(result, dict):
-            return
+            return False
         vault_address = str(result.get("address", "")).lower()
         vault_version = contracts.get(vault_address)
         if not vault_version:
-            return
+            return False
         row = _parse_harvest_row(
             chain_id=self.chain_id,
             vault_address=vault_address,
@@ -497,7 +500,7 @@ class HarvestWssListener(threading.Thread):
             log=result,
         )
         if row is None:
-            return
+            return False
         inserted = _upsert_vault_harvests(conn, [row])
         if inserted > 0:
             _notify_harvest_rows(conn, [row])
@@ -514,6 +517,7 @@ class HarvestWssListener(threading.Thread):
                 "wss_last_seen_at": seen_at.isoformat(),
             },
         )
+        return True
 
 
 class HarvestWssManager:
@@ -608,6 +612,7 @@ def _run_vault_harvests(
                 max_block_span = block_span
                 current_block = start_block
                 addresses = sorted(contracts)
+                block_ts_cache: dict[int, int] = {}
                 while current_block <= latest_block:
                     end_block = min(latest_block, current_block + block_span - 1)
                     try:
@@ -630,6 +635,7 @@ def _run_vault_harvests(
                                     vault_address=vault_address,
                                     vault_version=vault_version,
                                     log=log,
+                                    block_ts_cache=block_ts_cache,
                                 )
                                 if row is None:
                                     continue
@@ -686,7 +692,7 @@ def _run_vault_harvests(
                 _upsert_harvest_sync_state(
                     conn,
                     chain_id=chain_id,
-                    cursor=_harvest_cursor(conn, chain_id),
+                    cursor=None,
                     observed_at=datetime.now(UTC),
                     payload={
                         "status": "failed",

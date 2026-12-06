@@ -23,7 +23,6 @@ NEAR_MAX_LTV_WAD = WAD // 100
 
 def _api_payload(path: str, params: dict[str, object]) -> dict[str, object]:
     response = request("GET", path, params=params, timeout=20)
-    response.raise_for_status()
     payload = response.json()
     if not isinstance(payload, dict):
         raise TypeError(f"Flex API returned a non-object for {path}")

@@ -10,7 +10,7 @@ import requests
 from .config import STYFI_CONTRACTS, STYFI_EPOCH_LENGTH_SEC
 from .eth import _decode_uint256_words, _eth_call, _eth_rpc
 
-VOTE_BOOST = "0xa139250bcb3880a97c75fd4287d5bf2a6caf98a3"
+VOTE_BOOST = STYFI_CONTRACTS["vote_boost_reward_distributor"]
 USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
 WAD = 10**18
 YEAR = 365 * 86400

@@ -31,6 +31,8 @@ from .eth import (
     _eth_call_string,
     _eth_call_uint,
     _eth_decode_uint256,
+    _eth_encode_address,
+    _eth_encode_uint256,
     _eth_finalized_block_for_chain,
     _eth_get_block_for_chain,
     _eth_get_logs_for_chain,
@@ -39,7 +41,7 @@ from .eth import (
     _eth_selector,
     _find_block_at_or_after,
     _hex_to_int,
-    _rpc_url_for_chain,
+    _required_rpc_url,
     _topic_address,
 )
 from .flex_api import (
@@ -195,9 +197,7 @@ def _decode_data_value(name: str, word: str) -> str | bool:
 def _contract_creation_block(address: str, latest_block: int) -> int:
     if address in CREATION_BLOCKS:
         return CREATION_BLOCKS[address]
-    rpc_url = _rpc_url_for_chain(FLEX_CHAIN_ID)
-    if not rpc_url:
-        raise ValueError("Ethereum RPC is not configured")
+    rpc_url = _required_rpc_url(FLEX_CHAIN_ID)
     low = 0
     high = latest_block
     candidate = None
@@ -392,65 +392,64 @@ def _discover_markets(
             ),
         )
     with conn.cursor() as cur:
-        for row in discovered:
-            cur.execute(
-                """
-                INSERT INTO flex_market_dim (
-                    chain_id, market_address, registry_address, factory_address, contract_version,
-                    implementation_address,
-                    deployment_block, deployment_time, deployment_tx_hash, endorsement_status,
-                    market_status, lender_address, collateral_token_address, collateral_token_symbol,
-                    collateral_token_decimals, borrow_token_address, borrow_token_symbol,
-                    borrow_token_decimals, sorted_troves_address, dutch_desk_address, auction_address,
-                    price_oracle_address, one_pct_raw, min_debt_raw, safe_collateral_ratio_raw,
-                    minimum_collateral_ratio_raw, max_penalty_collateral_ratio_raw,
-                    min_liquidation_fee_raw, max_liquidation_fee_raw,
-                    min_annual_interest_rate_raw, max_annual_interest_rate_raw,
-                    oracle_description, raw_metadata
-                ) VALUES (
-                    %(chain_id)s, %(market_address)s, %(registry_address)s, %(factory_address)s,
-                    %(contract_version)s, %(implementation_address)s, %(deployment_block)s, %(deployment_time)s,
-                    %(deployment_tx_hash)s, %(endorsement_status)s, %(market_status)s,
-                    %(lender_address)s, %(collateral_token_address)s, %(collateral_token_symbol)s,
-                    %(collateral_token_decimals)s, %(borrow_token_address)s, %(borrow_token_symbol)s,
-                    %(borrow_token_decimals)s, %(sorted_troves_address)s, %(dutch_desk_address)s,
-                    %(auction_address)s, %(price_oracle_address)s, %(one_pct_raw)s, %(min_debt_raw)s,
-                    %(safe_collateral_ratio_raw)s, %(minimum_collateral_ratio_raw)s,
-                    %(max_penalty_collateral_ratio_raw)s, %(min_liquidation_fee_raw)s,
-                    %(max_liquidation_fee_raw)s, %(min_annual_interest_rate_raw)s,
-                    %(max_annual_interest_rate_raw)s, %(oracle_description)s, %(raw_metadata)s
-                )
-                ON CONFLICT (chain_id, market_address) DO UPDATE SET
-                    endorsement_status = EXCLUDED.endorsement_status,
-                    market_status = EXCLUDED.market_status,
-                    contract_version = EXCLUDED.contract_version,
-                    implementation_address = EXCLUDED.implementation_address,
-                    lender_address = EXCLUDED.lender_address,
-                    collateral_token_address = EXCLUDED.collateral_token_address,
-                    collateral_token_symbol = EXCLUDED.collateral_token_symbol,
-                    collateral_token_decimals = EXCLUDED.collateral_token_decimals,
-                    borrow_token_address = EXCLUDED.borrow_token_address,
-                    borrow_token_symbol = EXCLUDED.borrow_token_symbol,
-                    borrow_token_decimals = EXCLUDED.borrow_token_decimals,
-                    sorted_troves_address = EXCLUDED.sorted_troves_address,
-                    dutch_desk_address = EXCLUDED.dutch_desk_address,
-                    auction_address = EXCLUDED.auction_address,
-                    price_oracle_address = EXCLUDED.price_oracle_address,
-                    one_pct_raw = EXCLUDED.one_pct_raw,
-                    min_debt_raw = EXCLUDED.min_debt_raw,
-                    safe_collateral_ratio_raw = EXCLUDED.safe_collateral_ratio_raw,
-                    minimum_collateral_ratio_raw = EXCLUDED.minimum_collateral_ratio_raw,
-                    max_penalty_collateral_ratio_raw = EXCLUDED.max_penalty_collateral_ratio_raw,
-                    min_liquidation_fee_raw = EXCLUDED.min_liquidation_fee_raw,
-                    max_liquidation_fee_raw = EXCLUDED.max_liquidation_fee_raw,
-                    min_annual_interest_rate_raw = EXCLUDED.min_annual_interest_rate_raw,
-                    max_annual_interest_rate_raw = EXCLUDED.max_annual_interest_rate_raw,
-                    oracle_description = EXCLUDED.oracle_description,
-                    raw_metadata = EXCLUDED.raw_metadata,
-                    updated_at = NOW()
-                """,
-                row,
+        cur.executemany(
+            """
+            INSERT INTO flex_market_dim (
+                chain_id, market_address, registry_address, factory_address, contract_version,
+                implementation_address,
+                deployment_block, deployment_time, deployment_tx_hash, endorsement_status,
+                market_status, lender_address, collateral_token_address, collateral_token_symbol,
+                collateral_token_decimals, borrow_token_address, borrow_token_symbol,
+                borrow_token_decimals, sorted_troves_address, dutch_desk_address, auction_address,
+                price_oracle_address, one_pct_raw, min_debt_raw, safe_collateral_ratio_raw,
+                minimum_collateral_ratio_raw, max_penalty_collateral_ratio_raw,
+                min_liquidation_fee_raw, max_liquidation_fee_raw,
+                min_annual_interest_rate_raw, max_annual_interest_rate_raw,
+                oracle_description, raw_metadata
+            ) VALUES (
+                %(chain_id)s, %(market_address)s, %(registry_address)s, %(factory_address)s,
+                %(contract_version)s, %(implementation_address)s, %(deployment_block)s, %(deployment_time)s,
+                %(deployment_tx_hash)s, %(endorsement_status)s, %(market_status)s,
+                %(lender_address)s, %(collateral_token_address)s, %(collateral_token_symbol)s,
+                %(collateral_token_decimals)s, %(borrow_token_address)s, %(borrow_token_symbol)s,
+                %(borrow_token_decimals)s, %(sorted_troves_address)s, %(dutch_desk_address)s,
+                %(auction_address)s, %(price_oracle_address)s, %(one_pct_raw)s, %(min_debt_raw)s,
+                %(safe_collateral_ratio_raw)s, %(minimum_collateral_ratio_raw)s,
+                %(max_penalty_collateral_ratio_raw)s, %(min_liquidation_fee_raw)s,
+                %(max_liquidation_fee_raw)s, %(min_annual_interest_rate_raw)s,
+                %(max_annual_interest_rate_raw)s, %(oracle_description)s, %(raw_metadata)s
             )
+            ON CONFLICT (chain_id, market_address) DO UPDATE SET
+                endorsement_status = EXCLUDED.endorsement_status,
+                market_status = EXCLUDED.market_status,
+                contract_version = EXCLUDED.contract_version,
+                implementation_address = EXCLUDED.implementation_address,
+                lender_address = EXCLUDED.lender_address,
+                collateral_token_address = EXCLUDED.collateral_token_address,
+                collateral_token_symbol = EXCLUDED.collateral_token_symbol,
+                collateral_token_decimals = EXCLUDED.collateral_token_decimals,
+                borrow_token_address = EXCLUDED.borrow_token_address,
+                borrow_token_symbol = EXCLUDED.borrow_token_symbol,
+                borrow_token_decimals = EXCLUDED.borrow_token_decimals,
+                sorted_troves_address = EXCLUDED.sorted_troves_address,
+                dutch_desk_address = EXCLUDED.dutch_desk_address,
+                auction_address = EXCLUDED.auction_address,
+                price_oracle_address = EXCLUDED.price_oracle_address,
+                one_pct_raw = EXCLUDED.one_pct_raw,
+                min_debt_raw = EXCLUDED.min_debt_raw,
+                safe_collateral_ratio_raw = EXCLUDED.safe_collateral_ratio_raw,
+                minimum_collateral_ratio_raw = EXCLUDED.minimum_collateral_ratio_raw,
+                max_penalty_collateral_ratio_raw = EXCLUDED.max_penalty_collateral_ratio_raw,
+                min_liquidation_fee_raw = EXCLUDED.min_liquidation_fee_raw,
+                max_liquidation_fee_raw = EXCLUDED.max_liquidation_fee_raw,
+                min_annual_interest_rate_raw = EXCLUDED.min_annual_interest_rate_raw,
+                max_annual_interest_rate_raw = EXCLUDED.max_annual_interest_rate_raw,
+                oracle_description = EXCLUDED.oracle_description,
+                raw_metadata = EXCLUDED.raw_metadata,
+                updated_at = NOW()
+            """,
+            discovered,
+        )
     _set_sync_cursor(conn, "discovery", finalized_block, datetime.now(UTC), {"contracts": contracts})
     conn.commit()
     return discovered
@@ -506,7 +505,7 @@ def _market_parameters(markets, block_number):
     for offset in range(0, len(calls), 40):
         results.extend(
             _eth_rpc_batch_to_url(
-                _rpc_url_for_chain(FLEX_CHAIN_ID),
+                _required_rpc_url(FLEX_CHAIN_ID),
                 calls[offset : offset + 40],
                 allow_errors=True,
             )
@@ -729,9 +728,7 @@ def _call_data(signature: str) -> str:
 
 
 def _batch_state(markets: list[dict[str, object]], block_number: int) -> dict[str, dict[str, int]]:
-    rpc_url = _rpc_url_for_chain(FLEX_CHAIN_ID)
-    if not rpc_url:
-        raise ValueError("Ethereum RPC is not configured")
+    rpc_url = _required_rpc_url(FLEX_CHAIN_ID)
     calls: list[tuple[str, list[object]]] = []
     keys: list[tuple[str, str]] = []
     for market in markets:
@@ -748,9 +745,9 @@ def _batch_state(markets: list[dict[str, object]], block_number: int) -> dict[st
         for name, (address, signature) in state_calls.items():
             data = _call_data(signature)
             if name == "idle":
-                data += str(market["lender_address"]).lower().replace("0x", "").rjust(64, "0")
+                data += _eth_encode_address(str(market["lender_address"]))
             elif name == "oracle_price":
-                data += "0" * 64
+                data += _eth_encode_uint256(0)
             calls.append(("eth_call", [{"to": address, "data": data}, hex(block_number)]))
             keys.append((market_address, name))
     results = _eth_rpc_batch_to_url(rpc_url, calls)
@@ -773,9 +770,7 @@ def _borrow_prices(markets: list[dict[str, object]], block_number: int) -> dict[
     unsupported = [token for token in tokens if token not in FLEX_BORROW_USD_FEEDS]
     if unsupported:
         raise ValueError(f"No USD feed configured for borrow assets: {unsupported}")
-    rpc_url = _rpc_url_for_chain(FLEX_CHAIN_ID)
-    if not rpc_url:
-        raise ValueError("Ethereum RPC is not configured")
+    rpc_url = _required_rpc_url(FLEX_CHAIN_ID)
     calls = [
         ("eth_call", [{"to": FLEX_BORROW_USD_FEEDS[token], "data": _call_data(signature)}, hex(block_number)])
         for token in tokens for signature in ("latestRoundData()", "decimals()")
@@ -868,18 +863,16 @@ def _nearest_block(
 ) -> dict[str, object]:
     target_ts = int(target.timestamp())
     if previous is None:
-        candidate = min(
-            finalized_block, _find_block_at_or_after(FLEX_CHAIN_ID, target_ts)
+        return _eth_get_block_for_chain(
+            FLEX_CHAIN_ID,
+            min(finalized_block, _find_block_at_or_after(FLEX_CHAIN_ID, target_ts)),
         )
-    else:
-        previous_number = int(_hex_to_int(str(previous.get("number") or "")) or 0)
-        previous_ts = int(
-            _hex_to_int(str(previous.get("timestamp") or "")) or target_ts
-        )
-        candidate = min(
-            finalized_block,
-            max(previous_number + 1, previous_number + (target_ts - previous_ts) // 12),
-        )
+    previous_number = int(_hex_to_int(str(previous.get("number") or "")) or 0)
+    previous_ts = int(_hex_to_int(str(previous.get("timestamp") or "")) or target_ts)
+    candidate = min(
+        finalized_block,
+        max(previous_number + 1, previous_number + (target_ts - previous_ts) // 12),
+    )
     block = _eth_get_block_for_chain(FLEX_CHAIN_ID, candidate)
     for _ in range(4):
         block_ts = int(_hex_to_int(str(block.get("timestamp") or "")) or target_ts)
@@ -904,30 +897,32 @@ def _missing_hours(
     markets: list[dict[str, object]],
     finalized_at: datetime,
     limit: int,
-) -> list[datetime]:
+) -> tuple[list[datetime], dict[datetime, set[str]]]:
     start = (finalized_at - timedelta(days=FLEX_BACKFILL_DAYS)).replace(
         minute=0, second=0, microsecond=0
     )
     current = finalized_at.replace(minute=0, second=0, microsecond=0)
+    existing_by_hour: dict[datetime, set[str]] = {}
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT sampled_hour, market_address FROM flex_market_snapshots WHERE sampled_hour BETWEEN %s AND %s",
-            (start, current),
+            "SELECT sampled_hour, market_address FROM flex_market_snapshots WHERE chain_id = %s AND sampled_hour BETWEEN %s AND %s",
+            (FLEX_CHAIN_ID, start, current),
         )
-        existing = {(row[0], str(row[1])) for row in cur.fetchall()}
+        for sampled_hour, market_address in cur.fetchall():
+            existing_by_hour.setdefault(sampled_hour, set()).add(str(market_address))
+    conn.commit()
     missing: list[datetime] = []
     hour = start
     while hour <= current:
         eligible = [market for market in markets if market["deployment_time"] <= hour]
-        if eligible and any(
-            (hour, str(market["market_address"])) not in existing for market in eligible
-        ):
+        existing = existing_by_hour.get(hour, set())
+        if eligible and any(str(market["market_address"]) not in existing for market in eligible):
             missing.append(hour)
         hour += timedelta(seconds=FLEX_SNAPSHOT_INTERVAL_SEC)
     prioritized = ([current] if current in missing else []) + [
         hour for hour in missing if hour != current
     ]
-    return prioritized[:limit] if limit > 0 else prioritized
+    return (prioritized[:limit] if limit > 0 else prioritized), existing_by_hour
 
 
 def _sync_snapshots(
@@ -937,20 +932,14 @@ def _sync_snapshots(
     finalized_at: datetime,
     max_hours: int,
 ) -> int:
-    hours = _missing_hours(conn, markets, finalized_at, max_hours)
+    hours, existing_by_hour = _missing_hours(conn, markets, finalized_at, max_hours)
     previous: dict[str, object] | None = None
     inserted = 0
     for hour in hours:
         block = _nearest_block(hour, previous, finalized_block)
         previous = block
         block_number = int(_hex_to_int(str(block.get("number") or "")) or 0)
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT market_address FROM flex_market_snapshots WHERE chain_id = %s AND sampled_hour = %s",
-                (FLEX_CHAIN_ID, hour),
-            )
-            existing = {str(row[0]) for row in cur.fetchall()}
-        conn.commit()
+        existing = existing_by_hour.get(hour, set())
         eligible = [
             market
             for market in markets

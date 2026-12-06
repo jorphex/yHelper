@@ -58,10 +58,6 @@ def _parse_nonnegative_decimal(value: Any, *, field: str) -> Decimal:
     return parsed
 
 
-def _parse_parent_tvl(payload: Any) -> Decimal:
-    return _parse_nonnegative_decimal(payload, field="Yearn parent TVL")
-
-
 def _parse_yearn_components(payload: Any) -> tuple[ProtocolTvlComponent, ...]:
     if not isinstance(payload, list):
         raise ValueError("DefiLlama protocols response is not a list")
@@ -106,12 +102,11 @@ def _fetch_json(url: str) -> Any:
         timeout=KONG_TIMEOUT_SEC,
         headers={"Accept": "application/json", "User-Agent": "yHelper/0.1"},
     )
-    response.raise_for_status()
     return response.json()
 
 
 def _fetch_protocol_tvl_snapshot() -> ProtocolTvlSnapshot:
-    parent_tvl = _parse_parent_tvl(_fetch_json(DEFI_LLAMA_PARENT_TVL_URL))
+    parent_tvl = _parse_nonnegative_decimal(_fetch_json(DEFI_LLAMA_PARENT_TVL_URL), field="Yearn parent TVL")
     components = _parse_yearn_components(_fetch_json(DEFI_LLAMA_PROTOCOLS_URL))
     return ProtocolTvlSnapshot(
         observed_at=datetime.now(UTC),

@@ -384,7 +384,7 @@ def _run_ylocker_rewards(conn: psycopg.Connection) -> int:
                     conn,
                     product=product,
                     distributor=str(config["distributor"]).lower(),
-                    cursor=_sync_state(conn, product)[0],
+                    cursor=None,
                     observed_at=None,
                     payload={
                         "status": "failed",

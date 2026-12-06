@@ -50,7 +50,6 @@ def _fetch_kong_snapshot() -> tuple[list[dict], dict[str, object]]:
         timeout=KONG_TIMEOUT_SEC,
         headers={"Accept": "application/json", "User-Agent": "yHelper/0.1"},
     )
-    response.raise_for_status()
     payload = response.json()
     if not isinstance(payload, list):
         raise ValueError("Kong REST vault response is not a list")
@@ -167,7 +166,6 @@ def _fetch_kong_series(
         json={"query": KONG_PPS_QUERY, "variables": variables},
         timeout=KONG_TIMEOUT_SEC,
     )
-    response.raise_for_status()
     payload = response.json()
     if payload.get("errors"):
         raise ValueError(f"Kong errors: {payload['errors']}")

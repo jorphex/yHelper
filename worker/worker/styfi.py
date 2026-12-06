@@ -18,22 +18,9 @@ from .config import (
     STYFI_STREAM_STATE,
 )
 from .db_state import _complete_run, _insert_run
-from .eth import _eth_call_address, _eth_call_string, _eth_call_uint
+from .eth import _eth_call_address, _eth_call_string, _eth_call_uint, _to_int_or_none
 from .http import request, rpc_cache_hit
 from .styfi_apr import fetch_styfi_apr
-
-
-def _safe_int(value: object) -> int | None:
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    if isinstance(value, str) and value.strip():
-        try:
-            return int(value)
-        except ValueError:
-            return None
-    return None
 
 
 def _sum_raw_values(items: object, key: str) -> int:
@@ -43,7 +30,7 @@ def _sum_raw_values(items: object, key: str) -> int:
     for item in items:
         if not isinstance(item, dict):
             continue
-        parsed = _safe_int(item.get(key))
+        parsed = _to_int_or_none(item.get(key))
         if parsed is not None:
             total += parsed
     return total
@@ -59,7 +46,7 @@ def _sum_liquid_locker_capacity(items: object) -> int:
         redemption = item.get("redemption")
         if not isinstance(redemption, dict):
             continue
-        parsed = _safe_int(redemption.get("capacity"))
+        parsed = _to_int_or_none(redemption.get("capacity"))
         if parsed is not None:
             total += parsed
     return total
@@ -87,7 +74,6 @@ def _fetch_styfi_site_reward_state() -> dict[str, object] | None:
         headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
         timeout=ETH_CALL_TIMEOUT_SEC,
     )
-    response.raise_for_status()
     payload = response.json()
     if not isinstance(payload, dict):
         raise ValueError(f"Unexpected stYFI global-data payload: {payload!r}")
@@ -109,39 +95,39 @@ def _fetch_styfi_site_reward_state() -> dict[str, object] | None:
         "yfi_price": {
             "status": yfi.get("priceStatus"),
             "stale": yfi.get("priceStale"),
-            "updated_at": _safe_int(yfi.get("priceUpdatedAt")),
-            "max_age_seconds": _safe_int(yfi.get("priceMaxAgeSeconds")),
+            "updated_at": _to_int_or_none(yfi.get("priceUpdatedAt")),
+            "max_age_seconds": _to_int_or_none(yfi.get("priceMaxAgeSeconds")),
         },
         "source": STYFI_SITE_GLOBAL_DATA_URL,
         "meta": {
-            "timestamp": _safe_int(meta.get("timestamp")),
-            "epoch": _safe_int(meta.get("epoch")),
-            "block_number": _safe_int(meta.get("blockNumber")),
+            "timestamp": _to_int_or_none(meta.get("timestamp")),
+            "epoch": _to_int_or_none(meta.get("epoch")),
+            "block_number": _to_int_or_none(meta.get("blockNumber")),
         },
         "global_rewards": {
-            "current_raw": _safe_int(global_rewards.get("current")),
-            "projected_raw": _safe_int(global_rewards.get("projected")),
-            "pps_raw": _safe_int(global_rewards.get("pps")),
-            "apy_bps": _safe_int(global_rewards.get("apyBps")),
+            "current_raw": _to_int_or_none(global_rewards.get("current")),
+            "projected_raw": _to_int_or_none(global_rewards.get("projected")),
+            "pps_raw": _to_int_or_none(global_rewards.get("pps")),
+            "apy_bps": _to_int_or_none(global_rewards.get("apyBps")),
         },
         "styfi": {
-            "staked_raw": _safe_int(styfi.get("staked")),
-            "unstaking_raw": _safe_int(styfi.get("unstaking")),
-            "current_rewards_raw": _safe_int(styfi_current.get("rewards")),
-            "current_apr_bps": _safe_int(styfi_current.get("aprBps")),
-            "projected_rewards_raw": _safe_int(styfi_projected.get("rewards")),
-            "projected_apr_bps": _safe_int(styfi_projected.get("aprBps")),
+            "staked_raw": _to_int_or_none(styfi.get("staked")),
+            "unstaking_raw": _to_int_or_none(styfi.get("unstaking")),
+            "current_rewards_raw": _to_int_or_none(styfi_current.get("rewards")),
+            "current_apr_bps": _to_int_or_none(styfi_current.get("aprBps")),
+            "projected_rewards_raw": _to_int_or_none(styfi_projected.get("rewards")),
+            "projected_apr_bps": _to_int_or_none(styfi_projected.get("aprBps")),
         },
         "styfix": {
-            "staked_raw": _safe_int(styfix.get("staked")),
-            "unstaking_raw": _safe_int(styfix.get("unstaking")),
-            "current_rewards_raw": _safe_int(styfix_current.get("rewards")),
-            "current_apr_bps": _safe_int(styfix_current.get("aprBps")),
-            "projected_rewards_raw": _safe_int(styfix_projected.get("rewards")),
-            "projected_apr_bps": _safe_int(styfix_projected.get("aprBps")),
+            "staked_raw": _to_int_or_none(styfix.get("staked")),
+            "unstaking_raw": _to_int_or_none(styfix.get("unstaking")),
+            "current_rewards_raw": _to_int_or_none(styfix_current.get("rewards")),
+            "current_apr_bps": _to_int_or_none(styfix_current.get("aprBps")),
+            "projected_rewards_raw": _to_int_or_none(styfix_projected.get("rewards")),
+            "projected_apr_bps": _to_int_or_none(styfix_projected.get("aprBps")),
         },
         "migrations": {
-            "migrated_yfi_raw": _safe_int(veyfi.get("migratedYfi")),
+            "migrated_yfi_raw": _to_int_or_none(veyfi.get("migratedYfi")),
         },
         "liquid_lockers": {
             "staked_raw": _sum_raw_values(llyfi, "staked"),
@@ -182,8 +168,8 @@ def _fetch_styfi_snapshot_data(
         )
     else:
         rpc_cache_hit()
-    metadata_time = _safe_int(state.get("metadata_updated_at")) or 0
-    reward_token_decimals = _safe_int(token.get("decimals"))
+    metadata_time = _to_int_or_none(state.get("metadata_updated_at")) or 0
+    reward_token_decimals = _to_int_or_none(token.get("decimals"))
     reward_token_symbol = token.get("symbol")
     if not (
         0 <= observed_at.timestamp() - metadata_time < 3600
@@ -200,7 +186,7 @@ def _fetch_styfi_snapshot_data(
         rpc_cache_hit()
     current_epoch = _eth_call_uint(STYFI_CONTRACTS["reward_distributor"], "epoch()")
     next_unfinalized_epoch = _eth_call_uint(STYFI_CONTRACTS["reward_distributor"], "last_epoch()")
-    genesis = _safe_int(state.get("genesis"))
+    genesis = _to_int_or_none(state.get("genesis"))
     if genesis is None or genesis <= 0:
         genesis = _eth_call_uint(STYFI_CONTRACTS["reward_distributor"], "genesis()")
     else:
@@ -213,14 +199,14 @@ def _fetch_styfi_snapshot_data(
     reward_state = _fetch_styfi_site_reward_state()
     liquid_lockers_state = reward_state.get("liquid_lockers") if isinstance(reward_state, dict) else {}
     migrations_state = reward_state.get("migrations") if isinstance(reward_state, dict) else {}
-    liquid_lockers_participating = _safe_int(
+    liquid_lockers_participating = _to_int_or_none(
         liquid_lockers_state.get("participating_raw") if isinstance(liquid_lockers_state, dict) else None
     )
     if liquid_lockers_participating is None:
-        liquid_lockers_participating = _safe_int(
+        liquid_lockers_participating = _to_int_or_none(
             liquid_lockers_state.get("staked_raw") if isinstance(liquid_lockers_state, dict) else None
         ) or 0
-    migrated_yfi = _safe_int(
+    migrated_yfi = _to_int_or_none(
         migrations_state.get("migrated_yfi_raw") if isinstance(migrations_state, dict) else None
     ) or 0
     combined_staked = styfi_total_assets + liquid_lockers_participating + migrated_yfi

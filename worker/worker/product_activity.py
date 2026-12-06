@@ -146,22 +146,36 @@ def _product_activity_accounts(
     return None, None, None
 
 
+def _block_timestamp(chain_id: int, log: dict[str, object], block_number: int, block_ts_cache: dict[int, int]) -> int | None:
+    ts = _hex_to_int(log.get("blockTimestamp"))
+    if ts is not None:
+        return ts
+    if block_number not in block_ts_cache:
+        block = _eth_get_block_for_chain(chain_id, block_number)
+        fetched = _hex_to_int(block.get("timestamp")) if isinstance(block, dict) else None
+        if fetched is None:
+            return None
+        block_ts_cache[block_number] = fetched
+    return block_ts_cache[block_number]
+
+
 def _product_activity_claim_rows(
     *,
     claim_logs: list[dict[str, object]],
     chain_id: int,
     reward_token_meta: dict[str, object],
+    block_ts_cache: dict[int, int],
 ) -> list[dict[str, object]]:
     if not claim_logs:
         return []
-    candidates_by_tx: dict[str, list[dict[str, object]]] = {}
+    kept: dict[tuple[str, str, str], dict[str, object]] = {}
     for log in claim_logs:
         topics = log.get("topics")
         if not isinstance(topics, list) or not topics:
             continue
         product_contract = str(log.get("address", "")).lower()
-        source_kind = STYFI_CLAIM_SOURCES.get(product_contract)
-        if not source_kind:
+        product_type = STYFI_CLAIM_SOURCES.get(product_contract)
+        if not product_type:
             continue
         account = _topic_address(topics, 1)
         if not account or account in STYFI_CLAIM_IGNORED_ACCOUNTS:
@@ -171,68 +185,36 @@ def _product_activity_claim_rows(
             continue
         block_number = _hex_to_int(log.get("blockNumber"))
         log_index = _hex_to_int(log.get("logIndex"))
-        block_timestamp = _hex_to_int(log.get("blockTimestamp"))
         if block_number is None or log_index is None:
             continue
-        if block_timestamp is None:
-            block = _eth_get_block_for_chain(chain_id, block_number)
-            block_timestamp = _hex_to_int(block.get("timestamp")) if isinstance(block, dict) else None
+        key = (tx_hash, account, product_type)
+        existing = kept.get(key)
+        if existing is not None and log_index >= int(existing["log_index"]):
+            continue
+        block_timestamp = _block_timestamp(chain_id, log, block_number, block_ts_cache)
         if block_timestamp is None:
             continue
-        block_time = datetime.fromtimestamp(block_timestamp, tz=UTC)
-        candidates_by_tx.setdefault(tx_hash, []).append(
-            {
-                "chain_id": chain_id,
-                "block_number": block_number,
-                "block_time": block_time,
-                "tx_hash": tx_hash,
-                "log_index": log_index,
-                "source_kind": source_kind,
-                "product_contract": product_contract,
-                "event_topic0": EVENT_TOPIC_CLAIM,
-                "account": account,
-                "data": log.get("data"),
-            }
-        )
-    rows: list[dict[str, object]] = []
-    for tx_hash, candidates in candidates_by_tx.items():
-        by_account: dict[str, list[dict[str, object]]] = {}
-        for candidate in candidates:
-            by_account.setdefault(str(candidate["account"]), []).append(candidate)
-        for account, account_candidates in by_account.items():
-            specific = [c for c in account_candidates if c["source_kind"] in {"styfi", "styfix"}]
-            if not specific:
-                continue
-            kept_by_product: dict[str, dict[str, object]] = {}
-            for candidate in specific:
-                product_type = str(candidate["source_kind"])
-                current = kept_by_product.get(product_type)
-                if current is None or int(candidate["log_index"]) < int(current["log_index"]):
-                    kept_by_product[product_type] = candidate
-            for product_type, candidate in kept_by_product.items():
-                rows.append(
-                    {
-                        "chain_id": int(candidate["chain_id"]),
-                        "block_number": int(candidate["block_number"]),
-                        "block_time": candidate["block_time"],
-                        "tx_hash": tx_hash,
-                        "log_index": int(candidate["log_index"]),
-                        "product_type": product_type,
-                        "product_contract": str(candidate["product_contract"]),
-                        "event_kind": "claim",
-                        "event_topic0": str(candidate["event_topic0"]),
-                        "tx_from": account,
-                        "user_account": account,
-                        "attribution_kind": "event_claim_tx_account",
-                        **_product_activity_amount_payload(
-                            product_type=product_type,
-                            event_kind="claim",
-                            data=candidate.get("data"),
-                            reward_token_meta=reward_token_meta,
-                        ),
-                    }
-                )
-    return rows
+        kept[key] = {
+            "chain_id": chain_id,
+            "block_number": block_number,
+            "block_time": datetime.fromtimestamp(block_timestamp, tz=UTC),
+            "tx_hash": tx_hash,
+            "log_index": log_index,
+            "product_type": product_type,
+            "product_contract": product_contract,
+            "event_kind": "claim",
+            "event_topic0": EVENT_TOPIC_CLAIM,
+            "tx_from": account,
+            "user_account": account,
+            "attribution_kind": "event_claim_tx_account",
+            **_product_activity_amount_payload(
+                product_type=product_type,
+                event_kind="claim",
+                data=log.get("data"),
+                reward_token_meta=reward_token_meta,
+            ),
+        }
+    return list(kept.values())
 
 
 def _product_activity_cursor(conn: psycopg.Connection, chain_id: int) -> int | None:
@@ -257,7 +239,7 @@ def _upsert_product_activity_sync_state(
     conn: psycopg.Connection,
     *,
     chain_id: int,
-    cursor: int,
+    cursor: int | None,
     observed_at: datetime,
     payload: dict[str, object],
 ) -> None:
@@ -278,7 +260,7 @@ def _upsert_product_activity_sync_state(
                 NOW()
             )
             ON CONFLICT (chain_id) DO UPDATE SET
-                cursor = EXCLUDED.cursor,
+                cursor = COALESCE(EXCLUDED.cursor, product_activity_sync_state.cursor),
                 observed_at = EXCLUDED.observed_at,
                 payload = EXCLUDED.payload,
                 updated_at = NOW()
@@ -388,8 +370,8 @@ def _run_product_activity(conn: psycopg.Connection) -> tuple[int, int]:
                 query_groups = (
                     (vault_addresses, [[EVENT_TOPIC_DEPOSIT, EVENT_TOPIC_WITHDRAW]]),
                     (styfi_addresses, [[EVENT_TOPIC_DEPOSIT, EVENT_TOPIC_WITHDRAW, EVENT_TOPIC_TRANSFER]]),
-                    (styfi_claim_addresses, [[EVENT_TOPIC_CLAIM]]),
                 )
+                block_ts_cache: dict[int, int] = {}
                 max_block_span = _product_activity_block_span_for_chain(chain_id)
                 block_span = max_block_span
                 current_block = start_block
@@ -412,7 +394,7 @@ def _run_product_activity(conn: psycopg.Connection) -> tuple[int, int]:
                                         continue
                                     topic0 = str(topics[0]).lower()
                                     event_kind = PRODUCT_ACTIVITY_TOPICS.get(topic0)
-                                    if event_kind is None or event_kind == "claim":
+                                    if event_kind is None:
                                         continue
                                     product_contract = str(log.get("address", "")).lower()
                                     product_type = contracts.get(product_contract)
@@ -430,12 +412,9 @@ def _run_product_activity(conn: psycopg.Connection) -> tuple[int, int]:
                                         continue
                                     block_number = _hex_to_int(log.get("blockNumber"))
                                     log_index = _hex_to_int(log.get("logIndex"))
-                                    block_timestamp = _hex_to_int(log.get("blockTimestamp"))
                                     if block_number is None or log_index is None:
                                         continue
-                                    if block_timestamp is None:
-                                        block = _eth_get_block_for_chain(chain_id, block_number)
-                                        block_timestamp = _hex_to_int(block.get("timestamp")) if isinstance(block, dict) else None
+                                    block_timestamp = _block_timestamp(chain_id, log, block_number, block_ts_cache)
                                     if block_timestamp is None:
                                         continue
                                     block_time = datetime.fromtimestamp(block_timestamp, tz=UTC)
@@ -466,16 +445,24 @@ def _run_product_activity(conn: psycopg.Connection) -> tuple[int, int]:
                                     styfi_rows = [row for row in rows if str(row.get("product_type")) in {"styfi", "styfix"}]
                                     if styfi_rows:
                                         _notify_styfi_activity_rows(conn, styfi_rows)
-                                if topics_filter == [[EVENT_TOPIC_CLAIM]]:
-                                    claim_rows = _product_activity_claim_rows(
-                                        claim_logs=logs,
-                                        chain_id=chain_id,
-                                        reward_token_meta=reward_token_meta,
-                                    )
-                                    if claim_rows:
-                                        chain_inserted += _upsert_product_interactions(conn, claim_rows)
-                                        if chain_id == STYFI_CHAIN_ID and cursor is not None:
-                                            _notify_styfi_activity_rows(conn, claim_rows)
+                        if styfi_claim_addresses:
+                            claim_logs = _eth_get_logs_for_chain(
+                                chain_id,
+                                addresses=styfi_claim_addresses,
+                                from_block=current_block,
+                                to_block=end_block,
+                                topics=[[EVENT_TOPIC_CLAIM]],
+                            )
+                            claim_rows = _product_activity_claim_rows(
+                                claim_logs=claim_logs,
+                                chain_id=chain_id,
+                                reward_token_meta=reward_token_meta,
+                                block_ts_cache=block_ts_cache,
+                            )
+                            if claim_rows:
+                                chain_inserted += _upsert_product_interactions(conn, claim_rows)
+                                if chain_id == STYFI_CHAIN_ID and cursor is not None:
+                                    _notify_styfi_activity_rows(conn, claim_rows)
                     except Exception as window_exc:
                         conn.rollback()
                         if block_span <= 1 or not is_log_range_error(window_exc):
@@ -520,7 +507,7 @@ def _run_product_activity(conn: psycopg.Connection) -> tuple[int, int]:
                 _upsert_product_activity_sync_state(
                     conn,
                     chain_id=chain_id,
-                    cursor=_product_activity_cursor(conn, chain_id),
+                    cursor=None,
                     observed_at=datetime.now(UTC),
                     payload={"status": "failed", "contracts": len(contracts), "error": str(chain_exc)},
                 )
