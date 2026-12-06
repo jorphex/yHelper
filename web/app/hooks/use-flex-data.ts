@@ -54,7 +54,7 @@ export type FlexMarket = {
     auction: string;
   };
   metrics: FlexMarketMetrics | null;
-  collateral_yield?: { apr: number; asset_symbol: string; observed_at: string } | null;
+  collateral_yield?: { apr: number; asset_symbol: string; observed_at: string; source?: "pps" | "oracle_price" } | null;
   has_market_peg?: boolean;
   latest_block_number: number | null;
   latest_block_time: string | null;
@@ -89,14 +89,41 @@ export type FlexHistoryPoint = {
   lender_apr: number;
   average_borrow_rate: number;
   collateral_price_in_borrow_token: number;
+  collateral_apr?: number | null;
 };
 
-type FlexMarketPeg = {
+export type FlexMarketPeg = {
   asset_symbol: string;
   usdc_per_token: number;
   pool_address: string;
   block_number: number;
   block_time: string;
+  history?: Array<{ block_number: number; block_time: string; usdc_per_token: number }>;
+  stats?: {
+    min_30d: number;
+    max_30d: number;
+    avg_30d: number;
+    max_drop_30d: number;
+    points: number;
+  } | null;
+};
+
+export type FlexEventsSummary = {
+  redemptions: {
+    count: number;
+    total_debt: number;
+    largest_debt: number | null;
+    highest_annual_rate: number | null;
+    last_at: string | null;
+  };
+  liquidations: {
+    count: number;
+    partial_count: number;
+    full_count: number;
+    total_debt: number;
+    total_collateral: number;
+    last_at: string | null;
+  };
 };
 
 export type FlexMarketDetailResponse = {
@@ -119,6 +146,7 @@ export type FlexMarketDetailResponse = {
     collateral_price_in_borrow_token: number | null;
     borrow_token_usd_price: number | null;
   };
+  events_summary?: FlexEventsSummary | null;
 };
 
 type FlexHistoryResponse = {
@@ -132,6 +160,7 @@ type FlexHistoryResponse = {
     expected_points: number;
     coverage_ratio: number;
   };
+  collateral_apr_source?: "pps" | "oracle_price" | null;
   points: FlexHistoryPoint[];
 };
 
@@ -229,6 +258,8 @@ export type FlexPerformanceRow = {
     borrow_token_symbol: string;
     upfront_fees: number;
     interest: number;
+    collateral_pnl_usd?: number | null;
+    borrow_cost_usd?: number | null;
   } | null;
 };
 
@@ -241,7 +272,13 @@ type FlexPerformanceSide = {
 };
 
 export type FlexPerformanceResponse = {
-  scope: { chain_id: 1; source: "ethereum_archive_rpc"; address: string | null; market_status: "active" | "all" };
+  scope: {
+    chain_id: 1;
+    source: "ethereum_archive_rpc";
+    address: string | null;
+    ens_name?: string | null;
+    market_status: "active" | "all";
+  };
   period: { days: number; start_at: string; end_at: string; start_block: number; end_block: number };
   freshness: { data_state: "ready" | "delayed" };
   borrowers: FlexPerformanceSide;

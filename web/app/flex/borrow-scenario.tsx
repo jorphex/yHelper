@@ -18,7 +18,7 @@ export function BorrowScenario({ collateralApr, averageRate, minimumRate, maximu
   const maximumPercent = percentFromRatio(maximumRate);
   const [leverage, setLeverage] = useState("2");
   const [rate, setRate] = useState(() => {
-    const initial = Number((averageRate * 100).toFixed(8));
+    const initial = Number((averageRate * 100).toFixed(2));
     return String(Math.min(maximumPercent, Math.max(minimumPercent, initial)));
   });
   const [drop, setDrop] = useState("0");
@@ -35,8 +35,25 @@ export function BorrowScenario({ collateralApr, averageRate, minimumRate, maximu
   // The indexed threshold and the scenario can round the same LTV to adjacent values.
   const atLimit = ltv !== null && maximumLtv - ltv <= maximumLtv * Number.EPSILON;
 
+  const presets = [2, 5, 10];
+
   return <section className="flex-borrow-scenario" aria-labelledby="flex-scenario-title">
-    <h4 id="flex-scenario-title">Borrowing scenario</h4>
+    <div className="flex-scenario-head">
+      <h4 id="flex-scenario-title">Borrowing scenario</h4>
+      <div className="flex-range-tabs flex-scenario-presets" role="group" aria-label="Leverage presets">
+        {presets.map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            className={`flex-range-tab ${multiple === preset ? "is-active" : ""}`}
+            aria-pressed={multiple === preset}
+            onClick={() => setLeverage(String(preset))}
+          >
+            {preset}×
+          </button>
+        ))}
+      </div>
+    </div>
     <div className="flex-scenario-body">
       <div className="flex-scenario-inputs" role="group" aria-label="Scenario inputs">
         <div>
@@ -54,7 +71,6 @@ export function BorrowScenario({ collateralApr, averageRate, minimumRate, maximu
           <input id="flex-scenario-drop" type="number" min="0" step="any" value={drop} aria-invalid={!validDrop} aria-describedby={!validDrop ? "flex-drop-error" : undefined} onChange={event => setDrop(event.target.value)} />
           {!validDrop ? <small id="flex-drop-error" role="status">Enter 0% to below 100%.</small> : null}
         </div>
-        <p className="section-note">APR assumes constant rates and prices, before fees. A price drop holds debt fixed.</p>
       </div>
       <div className="flex-scenario-results" aria-live="polite" data-limit={atLimit ? "breached" : undefined}>
         <dl className="flex-ltv-readout">
@@ -71,5 +87,6 @@ export function BorrowScenario({ collateralApr, averageRate, minimumRate, maximu
         </dl>
       </div>
     </div>
+    <p className="section-note flex-scenario-note">Constant rates and prices, before fees. Price drops hold debt fixed.</p>
   </section>;
 }

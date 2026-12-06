@@ -38,11 +38,12 @@ function PerformanceRow({ row, period, href, valueLabel }: {
   const id = row.position_id;
   const label = id && `Trove ${id.length > 14 ? `${id.slice(0, 6)}…${id.slice(-6)}` : id}`;
   const trove = row.trove;
+  const statusLabel = trove?.status === "dormant" ? "redeemed · not closed" : trove?.status;
   return <>
     <tr>
       <td data-label="Market / position">
         <Link className="report-link" href={href}>{row.market_label}</Link>
-        {label && trove ? <button type="button" className="flex-trove-toggle" title={`Trove ${id}`} aria-expanded={open} aria-controls={open ? detailId : undefined} onClick={() => setOpen(current => !current)}>{label} · {trove.status}</button>
+        {label && trove ? <button type="button" className="flex-trove-toggle" title={`Trove ${id}`} aria-expanded={open} aria-controls={open ? detailId : undefined} onClick={() => setOpen(current => !current)}>{label} · {statusLabel}</button>
           : label ? <span className="flex-performance-position" title={`Trove ${id}`}>{label}</span> : null}
         {row.issue ? <span className="flex-performance-position">{row.issue}</span> : null}
       </td>
@@ -55,6 +56,8 @@ function PerformanceRow({ row, period, href, valueLabel }: {
         {trove.exited_at ? <div><dt>Exited</dt><dd><time dateTime={trove.exited_at}>{eventDate.format(new Date(trove.exited_at))} UTC</time></dd></div> : null}
         <div><dt>Starting equity</dt><dd>{value(row.start_value_usd)}</dd></div>
         <div><dt>Net funding</dt><dd>{value(row.net_funding_usd)}</dd></div>
+        {trove.collateral_pnl_usd != null ? <div><dt>Collateral gain</dt><dd>{pnl(trove.collateral_pnl_usd)}</dd></div> : null}
+        {trove.borrow_cost_usd != null ? <div><dt>Borrow cost</dt><dd>{pnl(-trove.borrow_cost_usd)}</dd></div> : null}
         <div><dt>Interest</dt><dd>{amount.format(trove.interest)} {trove.borrow_token_symbol}</dd></div>
         <div><dt>Upfront fees</dt><dd>{amount.format(trove.upfront_fees)} {trove.borrow_token_symbol}</dd></div>
       </dl>
@@ -70,12 +73,11 @@ export function FlexPerformance({ days, onDays, marketHref }: {
 }) {
   const [draft, setDraft] = useState("");
   const [address, setAddress] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
   const [side, setSide] = useState<"borrowers" | "lenders">("borrowers");
   const [market, setMarket] = useState("");
-  const query = useFlexPerformance(address, days, !editing);
-  const data = !editing ? query.data : undefined;
+  const query = useFlexPerformance(address, days, true);
+  const data = query.data;
   const source = data?.[side];
   const markets = Array.from(new Map((source?.rows || []).map(row => [row.market_address, row.market_label])).entries());
   const selectedMarket = markets.some(([address]) => address === market) ? market : "";
@@ -103,32 +105,39 @@ export function FlexPerformance({ days, onDays, marketHref }: {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const candidate = draft.trim().toLowerCase();
-    if (candidate && !/^0x[0-9a-f]{40}$/.test(candidate)) {
-      setError("Enter a valid Ethereum address.");
+    const validAddress = /^0x[0-9a-f]{40}$/.test(candidate);
+    const validEns = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.eth$/.test(candidate);
+    if (candidate && !validAddress && !validEns) {
+      setError("Enter a valid Ethereum address or .eth name.");
       return;
     }
     setError("");
     setAddress(candidate || null);
     setMarket("");
-    setEditing(false);
   }
   function overview() {
     setDraft("");
     setAddress(null);
-    setEditing(false);
     setError("");
     setMarket("");
   }
+  const activeIdentity = address
+    ? data?.scope.ens_name && data.scope.address
+      ? `${data.scope.ens_name} · ${data.scope.address.slice(0, 6)}…${data.scope.address.slice(-4)}`
+      : address.endsWith(".eth")
+        ? address
+        : `${address.slice(0, 6)}…${address.slice(-4)}`
+    : "Active Flex markets";
   return <section className="ruled-section flex-performance" aria-labelledby="flex-performance-title">
     <div className="flex-section-heading">
       <div><h2 className="card-title" id="flex-performance-title" tabIndex={-1}>Performance</h2>
-        <p className="card-description">{address && !editing ? `${address.slice(0, 6)}…${address.slice(-4)}` : "Active Flex markets"}{query.isPlaceholderData ? " · Updating…" : ""}</p>
+        <p className="card-description">{activeIdentity}{query.isPlaceholderData ? " · Updating…" : ""}</p>
       </div>
-      {address || editing ? <button type="button" className="button button-ghost" onClick={overview}>Overview</button> : null}
+      {address || draft ? <button type="button" className="button button-ghost" onClick={overview}>Overview</button> : null}
     </div>
     <form className="flex-performance-form" onSubmit={submit}>
       <label className="flex-performance-address">Wallet address
-        <input type="text" value={draft} placeholder="0x… (optional)" autoComplete="off" spellCheck={false} aria-invalid={!!error} aria-describedby={error ? "flex-performance-error" : undefined} onChange={event => { setDraft(event.target.value); setEditing(true); setError(""); }} />
+        <input type="text" value={draft} placeholder="0x… or name.eth (optional)" autoComplete="off" spellCheck={false} aria-invalid={!!error} aria-describedby={error ? "flex-performance-error" : undefined} onChange={event => { setDraft(event.target.value); setError(""); }} />
       </label>
       <button type="submit" className="button button-secondary">View P&amp;L</button>
     </form>
@@ -137,15 +146,15 @@ export function FlexPerformance({ days, onDays, marketHref }: {
       <div className="flex-range-tabs" role="group" aria-label="Performance side">
         {([['borrowers', 'Borrowing'], ['lenders', 'Lending']] as const).map(([key, label]) => <button type="button" key={key} className={`flex-range-tab ${side === key ? "is-active" : ""}`} aria-pressed={side === key} onClick={() => { setSide(key); setMarket(""); }}>{label}</button>)}
       </div>
+      <span className="flex-toolbar-sep" aria-hidden="true" />
       <div className="flex-range-tabs" role="group" aria-label="Performance period">
         {FLEX_PERIODS.map(period => <button type="button" key={period} className={`flex-range-tab ${days === period ? "is-active" : ""}`} aria-pressed={days === period} aria-label={`${period}-day performance`} onClick={() => onDays(period)}>{period}d</button>)}
       </div>
       {markets.length > 1 ? <label className="flex-filter">Market<select aria-label="Performance market" value={selectedMarket} onChange={event => setMarket(event.target.value)}><option value="">All markets</option>{markets.map(([address, label]) => <option key={address} value={address}>{label}</option>)}</select></label> : null}
     </div>
-    <div aria-live="polite" aria-busy={query.isFetching && !editing}>
-      {editing && !error ? <p className="muted">Submit to view this address.</p> : null}
-      {!editing && query.isLoading ? <p className="muted">Calculating from indexed history…</p> : null}
-      {!editing && query.isError ? <div className="flex-performance-unavailable"><p>Performance is temporarily unavailable.</p><button type="button" className="button button-ghost" onClick={() => query.refetch()}>Retry</button></div> : null}
+    <div aria-live="polite" aria-busy={query.isFetching}>
+      {query.isLoading ? <p className="muted">Calculating from indexed history…</p> : null}
+      {query.isError ? <div className="flex-performance-unavailable"><p>Performance is temporarily unavailable.</p><button type="button" className="button button-ghost" onClick={() => query.refetch()}>Retry</button></div> : null}
       {data && performance ? <>
         <dl className={`flex-performance-totals${walletBorrowing ? " flex-wallet-totals" : ""}`}>
           <div><dt>{side === "borrowers" ? "Trove P&L · USD" : address ? "Lender P&L · USD" : "Lender pool P&L · USD"}</dt><dd data-testid="performance-total">{incomplete ? "Incomplete coverage" : pnl(performance.pnl_usd)}</dd></div>
