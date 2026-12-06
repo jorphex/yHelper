@@ -4,6 +4,7 @@ import re
 from enum import IntEnum
 from typing import Literal
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from app.flex_performance import performance_response
@@ -31,6 +32,7 @@ from app.models import (
 
 router = APIRouter()
 ADDRESS_PATTERN = re.compile(r"^0x[0-9a-fA-F]{40}$")
+ENS_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.eth$")
 
 
 class HistoryDays(IntEnum):
@@ -46,6 +48,25 @@ def _address(value: str) -> str:
     return normalized
 
 
+async def _resolve_address_or_ens(value: str) -> tuple[str, str | None]:
+    normalized = value.strip().lower()
+    if ADDRESS_PATTERN.fullmatch(normalized):
+        return normalized, None
+    if not ENS_PATTERN.fullmatch(normalized):
+        raise HTTPException(status_code=422, detail="Enter a valid Ethereum address or .eth name")
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            res = await client.get(f"https://api.ensideas.com/ens/resolve/{normalized}")
+            res.raise_for_status()
+            payload = res.json()
+            resolved = str(payload.get("address") or "").strip().lower() if isinstance(payload, dict) else ""
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="ENS lookup is temporarily unavailable.") from exc
+    if not ADDRESS_PATTERN.fullmatch(resolved):
+        raise HTTPException(status_code=422, detail=f"ENS name {normalized} did not resolve to an Ethereum address")
+    return resolved, normalized
+
+
 @router.get(
     "/api/flex/performance",
     response_model=FlexPerformanceResponse,
@@ -57,7 +78,11 @@ async def flex_performance(
     days: HistoryDays = HistoryDays.thirty,
 ) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
-    return await performance_response(_address(address) if address is not None else None, int(days))
+    resolved, ens_name = await _resolve_address_or_ens(address) if address is not None else (None, None)
+    payload = await performance_response(resolved, int(days))
+    if ens_name and isinstance(payload, dict) and isinstance(payload.get("scope"), dict):
+        return {**payload, "scope": {**payload["scope"], "ens_name": ens_name}}
+    return payload
 
 
 @router.get(

@@ -136,7 +136,9 @@ MARKET_SELECT = """
         v.token_symbol AS yield_asset,
         latest_pps.ts AS yield_ts,
         latest_pps.pps_raw AS current_pps,
-        initial_pps.pps_raw AS initial_pps
+        initial_pps.pps_raw AS initial_pps,
+        prev_oracle.collateral_price_in_borrow_wad AS prev_oracle_price_wad,
+        prev_oracle.block_time AS prev_oracle_time
     FROM flex_market_dim d
     LEFT JOIN LATERAL (
         SELECT *
@@ -146,6 +148,17 @@ MARKET_SELECT = """
         ORDER BY snapshot.sampled_hour DESC
         LIMIT 1
     ) s ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT collateral_price_in_borrow_wad, block_time
+        FROM flex_market_snapshots prev
+        WHERE prev.chain_id = d.chain_id
+          AND prev.market_address = d.market_address
+          AND s.sampled_hour IS NOT NULL
+          AND prev.sampled_hour <= s.sampled_hour - INTERVAL '7 days'
+          AND prev.sampled_hour >= s.sampled_hour - INTERVAL '8 days'
+        ORDER BY prev.sampled_hour DESC
+        LIMIT 1
+    ) prev_oracle ON TRUE
     LEFT JOIN vault_dim v ON v.chain_id = d.chain_id AND v.origin = 'yearn'
         AND v.vault_address = d.collateral_token_address
     LEFT JOIN LATERAL (
@@ -173,7 +186,27 @@ def _market_response(row: dict[str, object]) -> dict[str, object]:
                 "apr": apr,
                 "asset_symbol": row["yield_asset"],
                 "observed_at": _utc_iso(datetime.fromtimestamp(row["yield_ts"], UTC)),
+                "source": "pps",
             }
+    elif (
+        has_metrics
+        and row.get("collateral_price_in_borrow_wad")
+        and row.get("prev_oracle_price_wad")
+        and isinstance(row.get("latest_block_time"), datetime)
+        and isinstance(row.get("prev_oracle_time"), datetime)
+    ):
+        cur_p = _decimal(row["collateral_price_in_borrow_wad"])
+        prev_p = _decimal(row["prev_oracle_price_wad"])
+        span_days = (row["latest_block_time"] - row["prev_oracle_time"]).total_seconds() / 86400
+        if cur_p > 0 and prev_p > 0 and span_days >= 6:
+            apr = float((cur_p / prev_p - Decimal(1)) * Decimal(365) / Decimal(str(span_days)))
+            if isfinite(apr) and -1.0 <= apr <= 5.0:
+                collateral_yield = {
+                    "apr": apr,
+                    "asset_symbol": str(row["borrow_token_symbol"]),
+                    "observed_at": _utc_iso(row["latest_block_time"]),
+                    "source": "oracle_price",
+                }
     if has_metrics:
         metrics = {
             "collateral_raw": str(row["collateral_raw"]),
@@ -330,6 +363,84 @@ def flex_protocol_response() -> dict[str, object]:
     return {"scope": _scope(), "freshness": freshness, "summary": _summary(rows)}
 
 
+def _market_events_summary(
+    cur: psycopg.Cursor,
+    *,
+    market_address: str,
+    borrow_decimals: int,
+    collateral_decimals: int,
+    rate_scale: Decimal,
+) -> dict[str, object]:
+    cur.execute(
+        """
+        WITH per_tx AS (
+            SELECT tx_hash,
+                   MAX(block_time) AS block_time,
+                   SUM((amounts->>'debt_raw')::numeric) AS debt_raw
+            FROM flex_events
+            WHERE chain_id = 1 AND market_address = %s AND event_name = 'redemption'
+            GROUP BY tx_hash
+        ),
+        redeemed_rates AS (
+            SELECT MAX(r.rate) AS highest_rate
+            FROM flex_events e
+            JOIN LATERAL (
+                SELECT (r.amounts->>'annual_interest_rate_raw')::numeric AS rate
+                FROM flex_events r
+                WHERE r.chain_id = 1 AND r.market_address = e.market_address
+                  AND r.event_name IN ('open_trove', 'adjust_interest_rate')
+                  AND r.amounts->>'trove_id' = e.amounts->>'trove_id'
+                  AND (r.block_number, r.log_index) < (e.block_number, e.log_index)
+                ORDER BY r.block_number DESC, r.log_index DESC
+                LIMIT 1
+            ) r ON TRUE
+            WHERE e.chain_id = 1 AND e.market_address = %s AND e.event_name = 'redeem_trove'
+        )
+        SELECT
+            (SELECT COUNT(*) FROM per_tx) AS red_count,
+            (SELECT COALESCE(SUM(debt_raw), 0) FROM per_tx) AS red_total_debt,
+            (SELECT MAX(debt_raw) FROM per_tx) AS red_largest_debt,
+            (SELECT MAX(block_time) FROM per_tx) AS red_last_at,
+            (SELECT highest_rate FROM redeemed_rates) AS red_highest_rate
+        """,
+        (market_address, market_address),
+    )
+    red = cur.fetchone() or {}
+    cur.execute(
+        """
+        SELECT
+            COUNT(*) AS liq_count,
+            COUNT(*) FILTER (WHERE (amounts->>'is_full_liquidation')::boolean IS NOT TRUE) AS partial_count,
+            COUNT(*) FILTER (WHERE (amounts->>'is_full_liquidation')::boolean IS TRUE) AS full_count,
+            COALESCE(SUM((amounts->>'debt_raw')::numeric), 0) AS total_debt,
+            COALESCE(SUM((amounts->>'collateral_raw')::numeric), 0) AS total_collateral,
+            MAX(block_time) AS last_at
+        FROM flex_events
+        WHERE chain_id = 1 AND market_address = %s AND event_name = 'liquidation'
+        """,
+        (market_address,),
+    )
+    liq = cur.fetchone() or {}
+    highest_rate = red.get("red_highest_rate")
+    return {
+        "redemptions": {
+            "count": int(red.get("red_count") or 0),
+            "total_debt": _scaled(red.get("red_total_debt"), borrow_decimals),
+            "largest_debt": _scaled(red["red_largest_debt"], borrow_decimals) if red.get("red_largest_debt") is not None else None,
+            "highest_annual_rate": float(_decimal(highest_rate) / rate_scale) if highest_rate is not None and rate_scale > 0 else None,
+            "last_at": _utc_iso(red.get("red_last_at")),
+        },
+        "liquidations": {
+            "count": int(liq.get("liq_count") or 0),
+            "partial_count": int(liq.get("partial_count") or 0),
+            "full_count": int(liq.get("full_count") or 0),
+            "total_debt": _scaled(liq.get("total_debt"), borrow_decimals),
+            "total_collateral": _scaled(liq.get("total_collateral"), collateral_decimals),
+            "last_at": _utc_iso(liq.get("last_at")),
+        },
+    }
+
+
 def flex_market_detail_response(market_address: str) -> dict[str, object] | None:
     now = datetime.now(UTC)
     with _read_cursor() as cur:
@@ -341,8 +452,15 @@ def flex_market_detail_response(market_address: str) -> dict[str, object] | None
             if not row:
                 return None
             freshness = _freshness(cur, now)
-    one_pct = _decimal(row.get("one_pct_raw")) or Decimal(10000)
-    hundred_pct = one_pct * Decimal(100)
+            one_pct = _decimal(row.get("one_pct_raw")) or Decimal(10000)
+            hundred_pct = one_pct * Decimal(100)
+            events_summary = _market_events_summary(
+                cur,
+                market_address=market_address,
+                borrow_decimals=int(row["borrow_token_decimals"]),
+                collateral_decimals=int(row["collateral_token_decimals"]),
+                rate_scale=hundred_pct,
+            )
     minimum_cr = _decimal(row.get("minimum_collateral_ratio_raw"))
     safe_cr = _decimal(row.get("safe_collateral_ratio_raw"))
     max_penalty_cr = _decimal(row.get("max_penalty_collateral_ratio_raw"))
@@ -382,6 +500,7 @@ def flex_market_detail_response(market_address: str) -> dict[str, object] | None
             "collateral_price_in_borrow_token": oracle_price,
             "borrow_token_usd_price": borrow_price,
         },
+        "events_summary": events_summary,
     }
 
 
@@ -637,13 +756,14 @@ def flex_market_history_response(
     requested_start = now - timedelta(days=days)
     with _read_cursor() as cur:
             cur.execute(
-                "SELECT deployment_time, one_pct_raw FROM flex_market_dim WHERE chain_id = 1 AND market_address = %s",
+                "SELECT deployment_time, one_pct_raw, collateral_token_address FROM flex_market_dim WHERE chain_id = 1 AND market_address = %s",
                 (market_address,),
             )
             market = cur.fetchone()
             if not market:
                 return None
             bucket = "hour" if interval == "hour" else "day"
+            warmup_start = requested_start - timedelta(days=8)
             cur.execute(
                 f"""
                 WITH ranked AS (
@@ -663,27 +783,90 @@ def flex_market_history_response(
                 )
                 SELECT * FROM ranked WHERE rank = 1 ORDER BY sampled_at
                 """,
-                (market_address, requested_start),
+                (market_address, warmup_start),
             )
-            rows = list(cur.fetchall())
+            all_rows = list(cur.fetchall())
+            cur.execute(
+                """
+                SELECT ts, pps_raw
+                FROM pps_timeseries
+                WHERE chain_id = 1
+                  AND vault_address = %s
+                  AND ts >= %s
+                ORDER BY ts ASC
+                """,
+                (str(market["collateral_token_address"]), int(warmup_start.timestamp())),
+            )
+            pps_rows = [(int(r["ts"]), float(r["pps_raw"])) for r in cur.fetchall() if r["pps_raw"] is not None]
             freshness = _freshness(cur, now)
     rate_scale = _decimal(market.get("one_pct_raw")) * Decimal(100) or RATE_SCALE_FALLBACK
-    points = [
-        {
-            "sampled_at": _utc_iso(row["sampled_at"]),
-            "block_number": int(row["block_number"]),
-            "block_time": _utc_iso(row["block_time"]),
-            "collateral_usd": _usd(row["collateral_usd_e18"]),
-            "debt_usd": _usd(row["debt_usd_e18"]),
-            "deposits_usd": _usd(row["deposits_usd_e18"]),
-            "idle_liquidity_usd": _usd(row["idle_liquidity_usd_e18"]),
-            "utilization": float(_decimal(row["utilization_wad"]) / WAD),
-            "lender_apr": float(_decimal(row["lender_apr_wad"]) / WAD),
-            "average_borrow_rate": float(_decimal(row["avg_borrow_rate_raw"]) / rate_scale),
-            "collateral_price_in_borrow_token": float(_decimal(row["collateral_price_in_borrow_wad"]) / WAD),
-        }
-        for row in rows
+    collateral_apr_source: Literal["pps", "oracle_price"] | None = None
+    pps_by_ts = dict(pps_rows)
+    oracle_series = [
+        (int(r["block_time"].timestamp()), float(_decimal(r["collateral_price_in_borrow_wad"]) / WAD))
+        for r in all_rows
+        if isinstance(r.get("block_time"), datetime)
     ]
+
+    def _trailing_apr(series: list[tuple[int, float]], ts: int) -> float | None:
+        # Find latest point <= ts (within 14d staleness bound) and point closest to cur - 7d.
+        cur_pt = None
+        for pt_ts, pt_val in series:
+            if pt_ts <= ts:
+                cur_pt = (pt_ts, pt_val)
+            else:
+                break
+        if cur_pt is None or cur_pt[1] <= 0 or ts - cur_pt[0] > 14 * 86400:
+            return None
+        target = cur_pt[0] - 604800
+        if target in pps_by_ts and series is pps_rows and pps_by_ts[target] > 0:
+            apr = (cur_pt[1] / pps_by_ts[target] - 1.0) * 365.0 / 7.0
+            return apr if isfinite(apr) and -1.0 <= apr <= 5.0 else None
+        prev_pt = None
+        best_dist = 86401
+        for pt_ts, pt_val in series:
+            dist = abs(pt_ts - target)
+            if dist < best_dist and pt_val > 0:
+                best_dist = dist
+                prev_pt = (pt_ts, pt_val)
+        if prev_pt is None or cur_pt[0] - prev_pt[0] < 6 * 86400:
+            return None
+        span_days = (cur_pt[0] - prev_pt[0]) / 86400.0
+        apr = (cur_pt[1] / prev_pt[1] - 1.0) * 365.0 / span_days
+        return apr if isfinite(apr) and -1.0 <= apr <= 5.0 else None
+
+    requested_bucket = _floor_bucket(requested_start, interval)
+    rows = [r for r in all_rows if r["sampled_at"] >= requested_bucket]
+    row_timestamps = [
+        int(r["block_time"].timestamp()) if isinstance(r.get("block_time"), datetime) else None
+        for r in rows
+    ]
+    pps_aprs = [_trailing_apr(pps_rows, ts) if ts is not None else None for ts in row_timestamps] if len(pps_rows) >= 2 else []
+    if any(value is not None for value in pps_aprs):
+        coll_aprs = pps_aprs
+        collateral_apr_source = "pps"
+    else:
+        coll_aprs = [_trailing_apr(oracle_series, ts) if ts is not None else None for ts in row_timestamps]
+        if any(value is not None for value in coll_aprs):
+            collateral_apr_source = "oracle_price"
+    points = []
+    for row, coll_apr in zip(rows, coll_aprs):
+        points.append(
+            {
+                "sampled_at": _utc_iso(row["sampled_at"]),
+                "block_number": int(row["block_number"]),
+                "block_time": _utc_iso(row["block_time"]),
+                "collateral_usd": _usd(row["collateral_usd_e18"]),
+                "debt_usd": _usd(row["debt_usd_e18"]),
+                "deposits_usd": _usd(row["deposits_usd_e18"]),
+                "idle_liquidity_usd": _usd(row["idle_liquidity_usd_e18"]),
+                "utilization": float(_decimal(row["utilization_wad"]) / WAD),
+                "lender_apr": float(_decimal(row["lender_apr_wad"]) / WAD),
+                "average_borrow_rate": float(_decimal(row["avg_borrow_rate_raw"]) / rate_scale),
+                "collateral_price_in_borrow_token": float(_decimal(row["collateral_price_in_borrow_wad"]) / WAD),
+                "collateral_apr": coll_apr,
+            }
+        )
     coverage_start = _coverage_start_bucket(max(requested_start, market["deployment_time"]), interval)
     indexed_through = freshness.get("indexed_through")
     coverage_end_raw = datetime.fromisoformat(str(indexed_through)) if indexed_through else now
@@ -703,6 +886,7 @@ def flex_market_history_response(
             "expected_points": expected,
             "coverage_ratio": min(1.0, len(points) / expected) if expected else 0.0,
         },
+        "collateral_apr_source": collateral_apr_source,
         "points": points,
     }
 

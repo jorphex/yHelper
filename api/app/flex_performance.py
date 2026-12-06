@@ -630,6 +630,8 @@ def borrower(archive, market, events, start, end, start_time, end_time, *, inclu
             if status in ((final,) if terminal else ("open", "dormant")):
                 # Subtract event-time debt changes from the change in accrued debt.
                 interest = debt_at(book, end_time, precision) - debt_at(opening, start_time, precision) - debt_changes
+                borrow_cost_usd = float(archive.value(market, end, interest + upfront_fees))
+                pnl_usd = float(end_value - start_value - funding)
                 row["trove"] = {
                     "status": status,
                     "opened_at": events[0]["block_time"].isoformat(),
@@ -637,6 +639,8 @@ def borrower(archive, market, events, start, end, start_time, end_time, *, inclu
                     "borrow_token_symbol": market["borrow_token_symbol"],
                     "upfront_fees": upfront_fees / precision,
                     "interest": interest / precision,
+                    "collateral_pnl_usd": round(pnl_usd + borrow_cost_usd, 6),
+                    "borrow_cost_usd": round(borrow_cost_usd, 6),
                 }
         return finish(row, start_value, end_value, funding)
     except (CoverageError, KeyError, ValueError, TypeError, IndexError) as exc:

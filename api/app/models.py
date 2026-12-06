@@ -702,6 +702,7 @@ class FlexCollateralYield(ApiModel):
     apr: float
     asset_symbol: str
     observed_at: str
+    source: Literal["pps", "oracle_price"] = "pps"
 
 
 class FlexMarketRow(ApiModel):
@@ -777,12 +778,49 @@ class FlexOracle(ApiModel):
     borrow_token_usd_price: float | None
 
 
+class FlexRedemptionSummary(ApiModel):
+    count: int
+    total_debt: float
+    largest_debt: float | None
+    highest_annual_rate: float | None
+    last_at: str | None
+
+
+class FlexLiquidationSummary(ApiModel):
+    count: int
+    partial_count: int
+    full_count: int
+    total_debt: float
+    total_collateral: float
+    last_at: str | None
+
+
+class FlexEventsSummary(ApiModel):
+    redemptions: FlexRedemptionSummary
+    liquidations: FlexLiquidationSummary
+
+
 class FlexMarketDetailResponse(ApiModel):
     scope: FlexScope
     freshness: FlexFreshness
     market: FlexMarketRow
     risk: FlexRiskParameters
     oracle: FlexOracle
+    events_summary: FlexEventsSummary | None = None
+
+
+class FlexMarketPegPoint(ApiModel):
+    block_number: int
+    block_time: str
+    usdc_per_token: float
+
+
+class FlexMarketPegStats(ApiModel):
+    min_30d: float
+    max_30d: float
+    avg_30d: float
+    max_drop_30d: float
+    points: int
 
 
 class FlexMarketPeg(ApiModel):
@@ -791,6 +829,8 @@ class FlexMarketPeg(ApiModel):
     pool_address: str
     block_number: int
     block_time: str
+    history: list[FlexMarketPegPoint] = []
+    stats: FlexMarketPegStats | None = None
 
 
 class FlexRedemptionPriorityScope(ApiModel):
@@ -889,6 +929,7 @@ class FlexHistoryPoint(ApiModel):
     lender_apr: float
     average_borrow_rate: float
     collateral_price_in_borrow_token: float
+    collateral_apr: float | None = None
 
 
 class FlexMarketHistoryResponse(ApiModel):
@@ -897,6 +938,7 @@ class FlexMarketHistoryResponse(ApiModel):
     filters: FlexHistoryFilters
     freshness: FlexFreshness
     coverage: FlexHistoryCoverage
+    collateral_apr_source: Literal["pps", "oracle_price"] | None = None
     points: list[FlexHistoryPoint]
 
 
@@ -948,6 +990,8 @@ class FlexTrovePosition(ApiModel):
     borrow_token_symbol: str
     upfront_fees: float
     interest: float
+    collateral_pnl_usd: float | None = None
+    borrow_cost_usd: float | None = None
 
 
 class FlexPerformanceRow(ApiModel):
@@ -976,6 +1020,7 @@ class FlexPerformanceScope(ApiModel):
     chain_id: Literal[1]
     source: Literal['ethereum_archive_rpc']
     address: str | None
+    ens_name: str | None = None
     market_status: Literal['active', 'all']
 
 
