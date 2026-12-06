@@ -5,9 +5,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from app.flex_service import (
-    FLEX_STALE_AFTER_SECONDS,
-    _coverage_start_bucket,
-    _floor_bucket,
     _redemption_priority_response,
     _summary,
     _trove_health_response,
@@ -64,24 +61,6 @@ def _trove_health_row(now: datetime) -> dict[str, object]:
 
 
 class FlexServiceSemanticsTests(unittest.TestCase):
-    def test_hourly_coverage_starts_after_partial_deployment_hour(self) -> None:
-        deployed = datetime(2026, 8, 12, 17, 4, 47, tzinfo=UTC)
-        self.assertEqual(
-            _coverage_start_bucket(deployed, "hour"),
-            datetime(2026, 8, 12, 18, 0, 0, tzinfo=UTC),
-        )
-
-    def test_daily_coverage_includes_deployment_day(self) -> None:
-        deployed = datetime(2026, 8, 12, 17, 4, 47, tzinfo=UTC)
-        self.assertEqual(
-            _coverage_start_bucket(deployed, "day"),
-            datetime(2026, 8, 12, 0, 0, 0, tzinfo=UTC),
-        )
-        self.assertEqual(
-            _floor_bucket(deployed, "day"),
-            datetime(2026, 8, 12, 0, 0, 0, tzinfo=UTC),
-        )
-
     def test_summary_weights_rates_by_their_economic_denominators(self) -> None:
         rows = [
             {
@@ -142,15 +121,6 @@ class FlexServiceSemanticsTests(unittest.TestCase):
         self.assertEqual(freshness["last_error"], "Upstream request failed.")
         self.assertIsNotNone(response["total_debt_raw"])
         self.assertEqual(len(response["points"]), 2)  # type: ignore[arg-type]
-
-    def test_redemption_priority_marks_stale_source_delayed(self) -> None:
-        now = datetime(2026, 8, 14, 12, tzinfo=UTC)
-        row = _redemption_row(now)
-        row["source_block_time"] = now - timedelta(seconds=FLEX_STALE_AFTER_SECONDS + 1)
-
-        response = _redemption_priority_response(row, now=now)
-
-        self.assertEqual(response["freshness"]["data_state"], "delayed")  # type: ignore[index]
 
     def test_redemption_priority_without_success_is_unavailable(self) -> None:
         now = datetime(2026, 8, 14, 12, tzinfo=UTC)

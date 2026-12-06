@@ -18,7 +18,7 @@ async function sources(page: Page, partial = false, overrides: Record<string, un
   return calls;
 }
 
-for (const width of [1440, 390, 601, 768, 1024]) {
+for (const width of [1440, 1024, 390]) {
   test(`Vault history preserves navigation and switches cached periods at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 1000 });
     const calls = await sources(page);

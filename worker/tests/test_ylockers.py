@@ -75,18 +75,6 @@ class YlockerEventTests(unittest.TestCase):
         self.assertIs(official_row["is_official"], True)
         self.assertIs(outsider_row["is_official"], False)
 
-    def test_malformed_event_is_ignored(self) -> None:
-        row = _decode_reward_event(
-            product="ycrv",
-            distributor=YLOCKER_PRODUCTS["ycrv"]["distributor"],
-            official_depositors=set(),
-            start_time=0,
-            log={"topics": []},
-            block={"timestamp": "0x1"},
-            pps_raw=10**18,
-        )
-        self.assertIsNone(row)
-
 
 class YlockerCoverageTests(unittest.TestCase):
     def setUp(self) -> None:

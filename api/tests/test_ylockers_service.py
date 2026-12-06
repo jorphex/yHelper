@@ -3,11 +3,10 @@ from __future__ import annotations
 import unittest
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from unittest.mock import patch
 
 from app.config import YLOCKER_PRODUCTS
 from app.models import YlockerRewardsResponse
-from app.ylockers_service import WEEK_SECONDS, _build_response, ylocker_reward_cycle_response
+from app.ylockers_service import WEEK_SECONDS, _build_cycle_response, _build_response
 
 
 NOW = datetime(2026, 8, 13, 12, tzinfo=UTC)
@@ -31,6 +30,9 @@ class FakeCursor:
             return self.states
         if "ylocker_reward_events" in self.query:
             assert isinstance(self.params, tuple)
+            if "native_week = %s" in self.query:
+                product, native_week = self.params
+                return [row for row in self.events if row["product"] == product and row["native_week"] == native_week]
             products, earliest = self.params
             return [row for row in self.events if row["product"] in products and row["block_time"] >= earliest]
         raise AssertionError(f"unexpected query: {self.query}")
@@ -252,10 +254,9 @@ class YlockerServiceTests(unittest.TestCase):
         self.assertFalse(week["ready_for_digest"])
 
     def test_exact_cycle_is_unavailable_without_an_index_cursor(self) -> None:
-        result = self._response(product="ycrv")
-        result["freshness"]["products"][0]["indexed_through_block"] = None
-        with patch("app.ylockers_service.ylocker_rewards_response", return_value=result):
-            status, response = ylocker_reward_cycle_response(product="ycrv", native_week=1)
+        self.states[0]["cursor"] = None
+        cursor = FakeCursor(self.states, self.events)
+        status, response = _build_cycle_response(cursor, product="ycrv", native_week=1, now=NOW)
         self.assertEqual(status, "unavailable")
         self.assertIsNone(response)
 
@@ -266,9 +267,9 @@ class YlockerServiceTests(unittest.TestCase):
         cycles = {cycle["native_week"]: cycle for cycle in result["cycles"]}
         self.assertFalse(cycles[0]["history_complete"])
         self.assertTrue(cycles[1]["history_complete"])
-        with patch("app.ylockers_service.ylocker_rewards_response", return_value=result):
-            self.assertEqual(ylocker_reward_cycle_response(product="ycrv", native_week=0), ("unavailable", None))
-            status, response = ylocker_reward_cycle_response(product="ycrv", native_week=1)
+        cursor = FakeCursor(self.states, self.events)
+        self.assertEqual(_build_cycle_response(cursor, product="ycrv", native_week=0, now=NOW), ("unavailable", None))
+        status, response = _build_cycle_response(cursor, product="ycrv", native_week=1, now=NOW)
         assert response is not None
         self.assertEqual(status, "finalized")
         self.assertEqual(response["cycle"]["value_crvusd_at_deposit"], 0)

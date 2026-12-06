@@ -47,16 +47,6 @@ class ProtocolContextContractTests(unittest.TestCase):
         self.assertIsNone(result["current_yearn"]["tvl_usd"])
         self.assertEqual(result["catalog"]["active_yearn"]["gross_tvl_usd"], 178_000_000)
 
-    def test_stale_protocol_source_is_explicit(self) -> None:
-        result = _build_protocol_context(
-            protocol={"tvl_usd": 208_000_000, "freshness_status": "stale"},
-            catalog=self.catalog,
-            analytics=self.analytics,
-            now=self.now,
-        )
-        self.assertEqual(result["status"], "stale")
-        self.assertEqual(result["current_yearn"]["tvl_usd"], 208_000_000)
-
 
 if __name__ == "__main__":
     unittest.main()

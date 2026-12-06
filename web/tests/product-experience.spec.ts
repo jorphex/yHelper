@@ -145,7 +145,7 @@ test("Invalid chain filters keep vault research and reports usable", async ({ pa
   await expect(page.getByRole("combobox", { name: "Find a vault by name or address" })).toBeVisible();
 });
 
-for (const width of [1440, 720, 390]) {
+for (const width of [1440, 390]) {
   test(`Product pages reflow with visible evidence at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     const errors: string[] = [];

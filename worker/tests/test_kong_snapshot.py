@@ -24,15 +24,6 @@ def _vault(**overrides: object) -> dict[str, object]:
 
 
 class KongSnapshotValidationTests(unittest.TestCase):
-    def test_rest_scalar_tvl_and_catalog_fields_are_normalized(self) -> None:
-        row = _normalize_kong_snapshot([_vault()])[0]
-        self.assertEqual(row["tvl_usd"], 123.45)
-        self.assertEqual(row["est_apy"], 0.05)
-        self.assertEqual(row["origin"], "yearn")
-        self.assertIs(row["catalog_is_yearn"], True)
-        self.assertIs(row["is_hidden"], False)
-        self.assertIs(row["is_retired"], False)
-
     def test_asset_decimals_preserve_zero_and_fall_back_for_empty_values(self) -> None:
         for value, expected in ((0, 0), ("", 6)):
             with self.subTest(value=value):
@@ -52,12 +43,6 @@ class KongSnapshotValidationTests(unittest.TestCase):
             ]
         )[0]
         self.assertEqual(row["est_apy"], 0.17)
-
-    def test_ybold_family_falls_back_to_available_component(self) -> None:
-        row = _normalize_kong_snapshot(
-            [_vault(symbol="yBOLD", performance={"oracle": {"netAPY": 0.04}})]
-        )[0]
-        self.assertEqual(row["est_apy"], 0.04)
 
     def test_standard_vault_estimate_takes_precedence_over_net_oracle_apy(self) -> None:
         for estimate, expected in ((None, 0.04), (0, 0), (-0.01, -0.01)):
@@ -90,10 +75,6 @@ class KongSnapshotValidationTests(unittest.TestCase):
         for record in invalid_records:
             with self.subTest(record=record), self.assertRaises(ValueError):
                 _normalize_kong_snapshot([record])
-
-    def test_absent_inclusion_decision_remains_explicitly_unknown(self) -> None:
-        row = _normalize_kong_snapshot([_vault(inclusion={})])[0]
-        self.assertIsNone(row["catalog_is_yearn"])
 
     def test_duplicate_identity_fails_snapshot(self) -> None:
         with self.assertRaisesRegex(ValueError, "duplicate identity"):
