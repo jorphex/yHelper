@@ -474,7 +474,7 @@ class CoverageResponse(ApiModel):
 class ProtocolContextResponse(ApiModel):
     schema_version: int
     source: str
-    status: Literal["ok", "unavailable"]
+    status: Literal["ok", "stale", "unavailable"]
     as_of_utc: str
     protocol: dict[str, object] | None = None
     catalog: dict[str, object] | None = None

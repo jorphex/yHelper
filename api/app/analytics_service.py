@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import psycopg
-
 from app.common import (
     _aggregate_tvl_sql,
     _locked_yvusd_filter_sql,
@@ -164,41 +162,3 @@ def _changes_base_cte(*, max_vaults: int | None, filter_market: bool = False) ->
         FROM scored s
     )
     """
-
-
-def _fetch_change_movers(
-    cur: psycopg.Cursor, *, base_cte: str, params: dict[str, object], limit: int
-) -> dict[str, list[dict]]:
-    movers_params = dict(params)
-    movers_params["limit"] = limit
-    movers_sql = (
-        base_cte
-        + """
-        SELECT
-            n.vault_address,
-            n.chain_id,
-            n.symbol,
-            n.token_symbol,
-            n.tvl_usd,
-            n.aggregate_tvl_usd,
-            n.est_apy,
-            n.realized_apy_window,
-            n.realized_apy_prev_window,
-            (n.realized_apy_window - n.realized_apy_prev_window) AS delta_apy,
-            n.age_seconds
-        FROM normalized n
-        WHERE n.apy_window_raw IS NOT NULL
-          AND n.apy_prev_window_raw IS NOT NULL
-          AND ({sign_filter})
-        ORDER BY {order_expr}, n.tvl_usd DESC, n.chain_id, n.vault_address
-        LIMIT %(limit)s
-        """
-    )
-    movers = {}
-    for side, sign, direction in (("risers", ">", "DESC"), ("fallers", "<", "ASC")):
-        cur.execute(
-            movers_sql.format(order_expr=f"delta_apy {direction}", sign_filter=f"(n.realized_apy_window - n.realized_apy_prev_window) {sign} 0"),
-            movers_params,
-        )
-        movers[side] = cur.fetchall()
-    return movers

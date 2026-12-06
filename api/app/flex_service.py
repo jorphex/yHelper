@@ -294,8 +294,40 @@ def flex_markets_response(
 
 
 def flex_protocol_response() -> dict[str, object]:
-    response = flex_markets_response(status="all")
-    return {"scope": response["scope"], "freshness": response["freshness"], "summary": response["summary"]}
+    now = datetime.now(UTC)
+    with _read_cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                d.market_status,
+                d.one_pct_raw,
+                s.collateral_usd_e18,
+                s.debt_usd_e18,
+                s.deposits_usd_e18,
+                s.idle_liquidity_usd_e18,
+                s.lender_apr_wad,
+                s.avg_borrow_rate_raw
+            FROM flex_market_dim d
+            LEFT JOIN LATERAL (
+                SELECT
+                    collateral_usd_e18,
+                    debt_usd_e18,
+                    deposits_usd_e18,
+                    idle_liquidity_usd_e18,
+                    lender_apr_wad,
+                    avg_borrow_rate_raw
+                FROM flex_market_snapshots
+                WHERE chain_id = d.chain_id
+                  AND market_address = d.market_address
+                ORDER BY sampled_hour DESC
+                LIMIT 1
+            ) s ON TRUE
+            WHERE d.chain_id = 1
+            """
+        )
+        rows = list(cur.fetchall())
+        freshness = _freshness(cur, now)
+    return {"scope": _scope(), "freshness": freshness, "summary": _summary(rows)}
 
 
 def flex_market_detail_response(market_address: str) -> dict[str, object] | None:
@@ -353,35 +385,21 @@ def flex_market_detail_response(market_address: str) -> dict[str, object] | None
     }
 
 
-def _redemption_priority_response(
+def _ui_api_freshness(
     row: dict[str, object],
     *,
+    has_sample: bool,
     now: datetime,
 ) -> dict[str, object]:
-    decimals = int(row["borrow_token_decimals"])
-    one_pct_raw = _decimal(row.get("one_pct_raw")) or Decimal(10000)
-    annual_rate_scale = one_pct_raw * Decimal(100)
     source_block_time = row.get("source_block_time")
     fetched_at = row.get("fetched_at")
     attempted_at = row.get("attempted_at")
-    raw_payload = row.get("raw_payload")
-    raw_metrics = raw_payload.get("metrics") if isinstance(raw_payload, dict) else None
-    idle_value = raw_metrics.get("idle_liquidity") if isinstance(raw_metrics, dict) else None
-    idle_liquidity_raw = (
-        idle_value
-        if isinstance(idle_value, str) and idle_value.isascii() and idle_value.isdigit()
-        else None
-    )
-    source_age = _seconds_since(source_block_time if isinstance(source_block_time, datetime) else None, now)
-    fetched_age = _seconds_since(fetched_at if isinstance(fetched_at, datetime) else None, now)
+    source_dt = source_block_time if isinstance(source_block_time, datetime) else None
+    fetched_dt = fetched_at if isinstance(fetched_at, datetime) else None
+    attempted_dt = attempted_at if isinstance(attempted_at, datetime) else None
+    source_age = _seconds_since(source_dt, now)
+    fetched_age = _seconds_since(fetched_dt, now)
     last_error = _public_error(row.get("last_error"))
-    has_sample = (
-        row.get("source_block_number") is not None
-        and isinstance(source_block_time, datetime)
-        and row.get("total_debt_raw") is not None
-        and idle_liquidity_raw is not None
-        and isinstance(fetched_at, datetime)
-    )
     if not has_sample:
         data_state = "unavailable"
     elif (
@@ -394,6 +412,44 @@ def _redemption_priority_response(
         data_state = "delayed"
     else:
         data_state = "ready"
+    return {
+        "data_state": data_state,
+        "source_block_number": (
+            int(row["source_block_number"]) if row.get("source_block_number") is not None else None
+        ),
+        "source_block_time": _utc_iso(source_dt),
+        "source_age_seconds": source_age,
+        "fetched_at": _utc_iso(fetched_dt),
+        "fetched_age_seconds": fetched_age,
+        "stale_after_seconds": FLEX_STALE_AFTER_SECONDS,
+        "last_attempted_at": _utc_iso(attempted_dt),
+        "last_error": last_error,
+    }
+
+
+def _redemption_priority_response(
+    row: dict[str, object],
+    *,
+    now: datetime,
+) -> dict[str, object]:
+    decimals = int(row["borrow_token_decimals"])
+    one_pct_raw = _decimal(row.get("one_pct_raw")) or Decimal(10000)
+    annual_rate_scale = one_pct_raw * Decimal(100)
+    raw_payload = row.get("raw_payload")
+    raw_metrics = raw_payload.get("metrics") if isinstance(raw_payload, dict) else None
+    idle_value = raw_metrics.get("idle_liquidity") if isinstance(raw_metrics, dict) else None
+    idle_liquidity_raw = (
+        idle_value
+        if isinstance(idle_value, str) and idle_value.isascii() and idle_value.isdigit()
+        else None
+    )
+    has_sample = (
+        row.get("source_block_number") is not None
+        and isinstance(row.get("source_block_time"), datetime)
+        and row.get("total_debt_raw") is not None
+        and idle_liquidity_raw is not None
+        and isinstance(row.get("fetched_at"), datetime)
+    )
     raw_points = row.get("points")
     points: list[dict[str, object]] = []
     if has_sample and isinstance(raw_points, list):
@@ -433,19 +489,7 @@ def _redemption_priority_response(
         "idle_liquidity": _scaled(idle_liquidity_raw, decimals) if has_sample else None,
         "points": points,
         "source_url": str(row["source_url"]) if row.get("source_url") else None,
-        "freshness": {
-            "data_state": data_state,
-            "source_block_number": (
-                int(row["source_block_number"]) if row.get("source_block_number") is not None else None
-            ),
-            "source_block_time": _utc_iso(source_block_time if isinstance(source_block_time, datetime) else None),
-            "source_age_seconds": source_age,
-            "fetched_at": _utc_iso(fetched_at if isinstance(fetched_at, datetime) else None),
-            "fetched_age_seconds": fetched_age,
-            "stale_after_seconds": FLEX_STALE_AFTER_SECONDS,
-            "last_attempted_at": _utc_iso(attempted_at if isinstance(attempted_at, datetime) else None),
-            "last_error": last_error,
-        },
+        "freshness": _ui_api_freshness(row, has_sample=has_sample, now=now),
     }
 
 
@@ -488,34 +532,12 @@ def _trove_health_response(
     *,
     now: datetime,
 ) -> dict[str, object]:
-    source_block_time = row.get("source_block_time")
-    fetched_at = row.get("fetched_at")
-    attempted_at = row.get("attempted_at")
-    source_age = _seconds_since(
-        source_block_time if isinstance(source_block_time, datetime) else None,
-        now,
-    )
-    fetched_age = _seconds_since(fetched_at if isinstance(fetched_at, datetime) else None, now)
-    last_error = _public_error(row.get("last_error"))
     has_sample = (
         row.get("source_block_number") is not None
-        and isinstance(source_block_time, datetime)
+        and isinstance(row.get("source_block_time"), datetime)
         and row.get("active_troves") is not None
-        and isinstance(fetched_at, datetime)
+        and isinstance(row.get("fetched_at"), datetime)
     )
-    if not has_sample:
-        data_state = "unavailable"
-    elif (
-        last_error is not None
-        or source_age is None
-        or source_age > FLEX_STALE_AFTER_SECONDS
-        or fetched_age is None
-        or fetched_age > FLEX_STALE_AFTER_SECONDS
-    ):
-        data_state = "delayed"
-    else:
-        data_state = "ready"
-
     collateral_decimals = int(row["collateral_token_decimals"])
     borrow_decimals = int(row["borrow_token_decimals"])
     metrics = None
@@ -560,23 +582,7 @@ def _trove_health_response(
             "decimals": borrow_decimals,
         },
         "metrics": metrics,
-        "freshness": {
-            "data_state": data_state,
-            "source_block_number": (
-                int(row["source_block_number"]) if row.get("source_block_number") is not None else None
-            ),
-            "source_block_time": _utc_iso(
-                source_block_time if isinstance(source_block_time, datetime) else None
-            ),
-            "source_age_seconds": source_age,
-            "fetched_at": _utc_iso(fetched_at if isinstance(fetched_at, datetime) else None),
-            "fetched_age_seconds": fetched_age,
-            "stale_after_seconds": FLEX_STALE_AFTER_SECONDS,
-            "last_attempted_at": _utc_iso(
-                attempted_at if isinstance(attempted_at, datetime) else None
-            ),
-            "last_error": last_error,
-        },
+        "freshness": _ui_api_freshness(row, has_sample=has_sample, now=now),
     }
 
 
@@ -631,7 +637,7 @@ def flex_market_history_response(
     requested_start = now - timedelta(days=days)
     with _read_cursor() as cur:
             cur.execute(
-                "SELECT deployment_time FROM flex_market_dim WHERE chain_id = 1 AND market_address = %s",
+                "SELECT deployment_time, one_pct_raw FROM flex_market_dim WHERE chain_id = 1 AND market_address = %s",
                 (market_address,),
             )
             market = cur.fetchone()
@@ -660,10 +666,8 @@ def flex_market_history_response(
                 (market_address, requested_start),
             )
             rows = list(cur.fetchall())
-            cur.execute("SELECT one_pct_raw FROM flex_market_dim WHERE chain_id = 1 AND market_address = %s", (market_address,))
-            scale_row = cur.fetchone() or {}
             freshness = _freshness(cur, now)
-    rate_scale = _decimal(scale_row.get("one_pct_raw")) * Decimal(100) or RATE_SCALE_FALLBACK
+    rate_scale = _decimal(market.get("one_pct_raw")) * Decimal(100) or RATE_SCALE_FALLBACK
     points = [
         {
             "sampled_at": _utc_iso(row["sampled_at"]),

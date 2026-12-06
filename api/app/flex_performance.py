@@ -15,11 +15,12 @@ import threading
 import time
 from collections import OrderedDict, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, localcontext
 
 import httpx
 from fastapi import HTTPException
+from yhelper_shared.constants import FLEX_BORROW_USD_FEEDS as FEEDS
 from yhelper_shared.transport import fetch
 
 from app.archive_cache import HistoricalCache
@@ -29,10 +30,6 @@ WAD = 10**18
 YEAR = 365 * 86400
 ZERO = "0x" + "0" * 40
 TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
-FEEDS = {
-    "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": "0x8fffffd4afb6115b954bd326cbe7b4ba576818f6",
-    "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2": "0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419",
-}
 SELECTORS = {
     "oracle": "0x7015186c",
     "round": "0xfeaf968c",
@@ -845,25 +842,38 @@ def _build_performance(archive, address, days):
         if indexed is None or int(indexed) < end:
             raise HTTPException(503, "Performance is temporarily unavailable.")
         cur.execute(
-            "SELECT block_hash FROM flex_market_snapshots WHERE chain_id=1 AND block_number=%s LIMIT 1",
+            "SELECT block_hash, block_time FROM flex_market_snapshots WHERE chain_id=1 AND block_number=%s LIMIT 1",
             (end,),
         )
-        expected_hash = cur.fetchone()["block_hash"]
-        target = datetime.fromtimestamp(
-            int(archive.block(end)["timestamp"], 16) - days * 86400, UTC
-        )
+        end_snap = cur.fetchone()
+        expected_hash = end_snap["block_hash"]
+        target = end_snap["block_time"] - timedelta(days=days)
         cur.execute(
             "SELECT MAX(block_number) FILTER (WHERE block_time<=%s) AS lower, MIN(block_number) FILTER (WHERE block_time>%s) AS upper FROM flex_market_snapshots WHERE chain_id=1",
             (target, target),
         )
         bounds = cur.fetchone() or {}
-        cur.execute(
-            "SELECT * FROM flex_events WHERE chain_id=1 AND block_number<=%s ORDER BY block_number,log_index LIMIT 10001",
-            (end,),
-        )
-        events = cur.fetchall()
+        market_addresses = [m["market_address"] for m in markets if int(m["deployment_block"]) <= end]
+        if market_addresses:
+            cur.execute(
+                """
+                SELECT market_address, block_number, block_time, tx_hash, log_index,
+                       event_name, actors, amounts
+                FROM flex_events
+                WHERE chain_id=1 AND market_address = ANY(%s) AND block_number<=%s
+                ORDER BY block_number, log_index
+                LIMIT 10001
+                """,
+                (market_addresses, end),
+            )
+            events = cur.fetchall()
+        else:
+            events = []
         if len(events) > 10000:
             raise CoverageError("Indexed history is too large for this lookup.")
+    events_by_market: dict[str, list[dict]] = defaultdict(list)
+    for event in events:
+        events_by_market[event["market_address"]].append(event)
     anchor = archive.bind(end, expected_hash)
     end_time = int(anchor["timestamp"], 16)
     start = archive.before(end_time - days * 86400, end, bounds)
@@ -882,9 +892,7 @@ def _build_performance(archive, address, days):
     for market in markets:
         if int(market["deployment_block"]) > end:
             continue
-        market_events = [
-            e for e in events if e["market_address"] == market["market_address"]
-        ]
+        market_events = events_by_market.get(market["market_address"], [])
         groups = position_groups(market_events, address, start)
         contexts.append((market, market_events, groups))
         for block in (start, end):

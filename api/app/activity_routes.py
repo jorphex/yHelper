@@ -20,12 +20,11 @@ from app.product_service import (
     _report_trailing_24h,
 )
 from app.styfi_service import (
-    _styfi_current_reward_state,
     _styfi_epoch_series,
     _styfi_last_run,
     _styfi_latest_component_split,
     _styfi_recent_activity,
-    _styfi_reward_token,
+    _styfi_reward_epoch_state,
     _styfi_snapshot_series,
     _styfi_summary_snapshot,
 )
@@ -81,8 +80,7 @@ def styfi(
     include_history: bool = Query(default=True),
 ) -> dict[str, object]:
     with connect(row_factory=dict_row) as conn, conn.cursor() as cur:
-        reward_token = _styfi_reward_token(cur)
-        current_reward_state = _styfi_current_reward_state(cur)
+        reward_token, current_reward_state = _styfi_reward_epoch_state(cur)
         summary = _styfi_summary_snapshot(cur)
         last_run = _styfi_last_run(cur)
         if include_history:

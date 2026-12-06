@@ -48,61 +48,92 @@ def _freshness_snapshot(
         cur.execute(
             f"""
             WITH latest AS (
-                SELECT p.chain_id, p.vault_address, MAX(p.ts) AS latest_ts
-                FROM pps_timeseries p
-                GROUP BY p.chain_id, p.vault_address
-            ),
-            counts AS (
-                SELECT p.chain_id, p.vault_address, COUNT(*) AS points_count
-                FROM pps_timeseries p
-                GROUP BY p.chain_id, p.vault_address
-            )
-            SELECT
-                MAX(to_timestamp(l.latest_ts)) AS latest_pps_at,
-                SUM(c.points_count) AS pps_points,
-                COUNT(*) AS pps_vaults
-            FROM latest l
-            JOIN counts c
-              ON c.chain_id = l.chain_id
-             AND c.vault_address = l.vault_address
-            JOIN vault_dim d
-              ON d.chain_id = l.chain_id
-             AND d.vault_address = l.vault_address
-             AND {_user_visible_filter_sql("d", include_retired=False)}
-             AND COALESCE(d.tvl_usd, 0.0) >= %(min_tvl_usd)s
-            """,
-            {"min_tvl_usd": min_tvl_usd},
-        )
-        row = cur.fetchone() or {}
-        latest_pps_at = row.get("latest_pps_at")
-        result["latest_pps_at"] = latest_pps_at.isoformat() if latest_pps_at else None
-        result["latest_pps_age_seconds"] = _seconds_since(latest_pps_at, now)
-
-        cur.execute(
-            f"""
-            WITH latest AS (
                 SELECT chain_id, vault_address, MAX(ts) AS latest_ts
                 FROM pps_timeseries
                 GROUP BY chain_id, vault_address
+            ),
+            annotated AS (
+                SELECT
+                    l.chain_id,
+                    l.latest_ts,
+                    COALESCE(NULLIF(d.category, ''), 'unknown') AS category,
+                    COALESCE(d.tvl_usd, 0.0) AS tvl_usd,
+                    (%(now_epoch)s - l.latest_ts) AS age_seconds
+                FROM latest l
+                JOIN vault_dim d
+                  ON d.chain_id = l.chain_id
+                 AND d.vault_address = l.vault_address
+                 AND {_user_visible_filter_sql("d", include_retired=False)}
+                 AND COALESCE(d.tvl_usd, 0.0) >= %(min_tvl_usd)s
             )
             SELECT
-                COUNT(*) AS pps_vaults_total,
-                COUNT(*) FILTER (WHERE %(now_epoch)s - latest_ts > %(stale_threshold)s) AS pps_vaults_stale
-            FROM latest l
-            JOIN vault_dim d
-              ON d.chain_id = l.chain_id
-             AND d.vault_address = l.vault_address
-             AND {_user_visible_filter_sql("d", include_retired=False)}
-             AND COALESCE(d.tvl_usd, 0.0) >= %(min_tvl_usd)s
+                GROUPING(chain_id, category) AS grp,
+                chain_id,
+                category,
+                MAX(to_timestamp(latest_ts)) AS latest_pps_at,
+                COUNT(*) AS vaults,
+                COUNT(*) FILTER (WHERE age_seconds > %(stale_threshold)s) AS stale_vaults,
+                CASE
+                    WHEN COUNT(*) > 0
+                    THEN (COUNT(*) FILTER (WHERE age_seconds > %(stale_threshold)s))::DOUBLE PRECISION / COUNT(*)
+                    ELSE NULL
+                END AS stale_ratio,
+                SUM(tvl_usd) AS tvl_usd,
+                SUM(tvl_usd) FILTER (WHERE age_seconds > %(stale_threshold)s) AS stale_tvl_usd
+            FROM annotated
+            GROUP BY GROUPING SETS ((), (chain_id), (category))
             """,
-            {"now_epoch": now_epoch, "stale_threshold": stale_threshold_seconds, "min_tvl_usd": min_tvl_usd},
+            {
+                "now_epoch": now_epoch,
+                "stale_threshold": stale_threshold_seconds,
+                "min_tvl_usd": min_tvl_usd,
+            },
         )
-        row = cur.fetchone() or {}
-        pps_vaults_total = int(row.get("pps_vaults_total") or 0)
-        pps_vaults_stale = int(row.get("pps_vaults_stale") or 0)
-        result["pps_vaults_total"] = pps_vaults_total
-        result["pps_vaults_stale"] = pps_vaults_stale
-        result["pps_stale_ratio"] = (pps_vaults_stale / pps_vaults_total) if pps_vaults_total > 0 else None
+        stale_by_chain: list[dict[str, object]] = []
+        stale_by_category: list[dict[str, object]] = []
+        for row in cur.fetchall():
+            grp = row["grp"]
+            if grp == 3:
+                latest_pps_at = row.get("latest_pps_at")
+                result["latest_pps_at"] = latest_pps_at.isoformat() if latest_pps_at else None
+                result["latest_pps_age_seconds"] = _seconds_since(latest_pps_at, now)
+                pps_vaults_total = int(row.get("vaults") or 0)
+                pps_vaults_stale = int(row.get("stale_vaults") or 0)
+                result["pps_vaults_total"] = pps_vaults_total
+                result["pps_vaults_stale"] = pps_vaults_stale
+                result["pps_stale_ratio"] = (pps_vaults_stale / pps_vaults_total) if pps_vaults_total > 0 else None
+            elif grp == 1:
+                stale_by_chain.append(
+                    {
+                        "chain_id": row["chain_id"],
+                        "vaults": row["vaults"],
+                        "stale_vaults": row["stale_vaults"],
+                        "stale_ratio": row["stale_ratio"],
+                        "tvl_usd": row["tvl_usd"],
+                        "stale_tvl_usd": row["stale_tvl_usd"],
+                    }
+                )
+            elif grp == 2:
+                stale_by_category.append(
+                    {
+                        "category": row["category"],
+                        "vaults": row["vaults"],
+                        "stale_vaults": row["stale_vaults"],
+                        "stale_ratio": row["stale_ratio"],
+                        "tvl_usd": row["tvl_usd"],
+                        "stale_tvl_usd": row["stale_tvl_usd"],
+                    }
+                )
+        def sort_stale(item: dict[str, object]) -> tuple[bool, float, int, float]:
+            return (
+                item["stale_ratio"] is None,
+                -(float(item["stale_ratio"]) if item["stale_ratio"] is not None else 0.0),
+                -int(item["stale_vaults"] or 0),
+                -float(item["tvl_usd"] or 0.0),
+            )
+
+        result["stale_by_chain"] = sorted(stale_by_chain, key=sort_stale)[:split_limit]
+        result["stale_by_category"] = sorted(stale_by_category, key=sort_stale)[:split_limit]
 
         cur.execute(
             f"""
@@ -125,113 +156,22 @@ def _freshness_snapshot(
         result["metrics_newest_age_seconds"] = _seconds_since(metrics_newest, now)
 
         cur.execute(
-            f"""
-            WITH latest AS (
-                SELECT chain_id, vault_address, MAX(ts) AS latest_ts
-                FROM pps_timeseries
-                GROUP BY chain_id, vault_address
-            ),
-            annotated AS (
-                SELECT
-                    l.chain_id,
-                    l.vault_address,
-                    l.latest_ts,
-                    COALESCE(NULLIF(d.category, ''), 'unknown') AS category,
-                    COALESCE(d.tvl_usd, 0.0) AS tvl_usd,
-                    (%(now_epoch)s - l.latest_ts) AS age_seconds
-                FROM latest l
-                JOIN vault_dim d
-                 ON d.chain_id = l.chain_id
-                 AND d.vault_address = l.vault_address
-                 AND {_user_visible_filter_sql("d", include_retired=False)}
-                 AND COALESCE(d.tvl_usd, 0.0) >= %(min_tvl_usd)s
-            )
+            """
             SELECT
-                chain_id,
-                COUNT(*) AS vaults,
-                COUNT(*) FILTER (WHERE age_seconds > %(stale_threshold)s) AS stale_vaults,
-                CASE
-                    WHEN COUNT(*) > 0
-                    THEN (COUNT(*) FILTER (WHERE age_seconds > %(stale_threshold)s))::DOUBLE PRECISION / COUNT(*)
-                    ELSE NULL
-                END AS stale_ratio,
-                SUM(tvl_usd) AS tvl_usd,
-                SUM(tvl_usd) FILTER (WHERE age_seconds > %(stale_threshold)s) AS stale_tvl_usd
-            FROM annotated
-            GROUP BY chain_id
-            ORDER BY stale_ratio DESC NULLS LAST, stale_vaults DESC, tvl_usd DESC
-            LIMIT %(split_limit)s
+                job_name,
+                MAX(started_at) FILTER (WHERE status = 'running') AS running_started_at,
+                MAX(ended_at) FILTER (WHERE status = 'success') AS last_success_at,
+                MAX(started_at) FILTER (WHERE status = 'failed') AS last_failed_at
+            FROM ingestion_runs
+            WHERE job_name = ANY(%s)
+            GROUP BY job_name
             """,
-            {
-                "now_epoch": now_epoch,
-                "stale_threshold": stale_threshold_seconds,
-                "split_limit": split_limit,
-                "min_tvl_usd": min_tvl_usd,
-            },
+            (list(job_names),),
         )
-        result["stale_by_chain"] = cur.fetchall()
-
-        cur.execute(
-            f"""
-            WITH latest AS (
-                SELECT chain_id, vault_address, MAX(ts) AS latest_ts
-                FROM pps_timeseries
-                GROUP BY chain_id, vault_address
-            ),
-            annotated AS (
-                SELECT
-                    l.chain_id,
-                    l.vault_address,
-                    l.latest_ts,
-                    COALESCE(NULLIF(d.category, ''), 'unknown') AS category,
-                    COALESCE(d.tvl_usd, 0.0) AS tvl_usd,
-                    (%(now_epoch)s - l.latest_ts) AS age_seconds
-                FROM latest l
-                JOIN vault_dim d
-                 ON d.chain_id = l.chain_id
-                 AND d.vault_address = l.vault_address
-                 AND {_user_visible_filter_sql("d", include_retired=False)}
-                 AND COALESCE(d.tvl_usd, 0.0) >= %(min_tvl_usd)s
-            )
-            SELECT
-                category,
-                COUNT(*) AS vaults,
-                COUNT(*) FILTER (WHERE age_seconds > %(stale_threshold)s) AS stale_vaults,
-                CASE
-                    WHEN COUNT(*) > 0
-                    THEN (COUNT(*) FILTER (WHERE age_seconds > %(stale_threshold)s))::DOUBLE PRECISION / COUNT(*)
-                    ELSE NULL
-                END AS stale_ratio,
-                SUM(tvl_usd) AS tvl_usd,
-                SUM(tvl_usd) FILTER (WHERE age_seconds > %(stale_threshold)s) AS stale_tvl_usd
-            FROM annotated
-            GROUP BY category
-            ORDER BY stale_ratio DESC NULLS LAST, stale_vaults DESC, tvl_usd DESC
-            LIMIT %(split_limit)s
-            """,
-            {
-                "now_epoch": now_epoch,
-                "stale_threshold": stale_threshold_seconds,
-                "split_limit": split_limit,
-                "min_tvl_usd": min_tvl_usd,
-            },
-        )
-        result["stale_by_category"] = cur.fetchall()
-
+        job_rows = {row["job_name"]: row for row in cur.fetchall()}
         jobs: dict[str, dict[str, object]] = {}
         for job_name in job_names:
-            cur.execute(
-                """
-                SELECT
-                    MAX(started_at) FILTER (WHERE status = 'running') AS running_started_at,
-                    MAX(ended_at) FILTER (WHERE status = 'success') AS last_success_at,
-                    MAX(started_at) FILTER (WHERE status = 'failed') AS last_failed_at
-                FROM ingestion_runs
-                WHERE job_name = %s
-                """,
-                (job_name,),
-            )
-            job_row = cur.fetchone() or {}
+            job_row = job_rows.get(job_name) or {}
             running_started_at = job_row.get("running_started_at")
             last_success_at = job_row.get("last_success_at")
             last_failed_at = job_row.get("last_failed_at")
@@ -303,7 +243,7 @@ def _coverage_snapshot(
     conn: psycopg.Connection, *, min_tvl_usd: float, min_points: int, split_limit: int = 8
 ) -> dict[str, object]:
     now = datetime.now(UTC)
-    params = {"min_tvl_usd": min_tvl_usd, "min_points": min_points, "split_limit": split_limit}
+    params = {"min_tvl_usd": min_tvl_usd, "min_points": min_points}
     out: dict[str, object] = {
         "as_of_utc": now.isoformat(),
         "filters": {"min_tvl_usd": min_tvl_usd, "min_points": min_points, "apy_bounds": {"min": APY_MIN, "max": APY_MAX}},
@@ -327,7 +267,6 @@ def _coverage_snapshot(
             f"""
             WITH base AS (
                 SELECT
-                    d.vault_address,
                     COALESCE(d.chain_id, -1) AS chain_id,
                     COALESCE(NULLIF(d.category, ''), 'unknown') AS category,
                     COALESCE(d.tvl_usd, 0.0) AS tvl_usd,
@@ -340,82 +279,8 @@ def _coverage_snapshot(
                 WHERE {_user_visible_filter_sql("d", include_retired=False)}
             )
             SELECT
-                COUNT(*) AS active_vaults,
-                COUNT(*) FILTER (WHERE has_scoreable_apy AND pass_tvl AND pass_points) AS eligible_vaults,
-                COUNT(*) FILTER (WHERE NOT has_metrics OR (pass_points AND NOT has_scoreable_apy)) AS missing_metrics,
-                COUNT(*) FILTER (WHERE has_scoreable_apy AND NOT pass_tvl) AS below_tvl,
-                COUNT(*) FILTER (WHERE has_metrics AND pass_tvl AND NOT pass_points) AS low_points,
-                SUM(tvl_usd) AS active_tvl_usd,
-                SUM(tvl_usd) FILTER (WHERE has_scoreable_apy AND pass_tvl AND pass_points) AS eligible_tvl_usd
-            FROM base
-            """,
-            params,
-        )
-        row = cur.fetchone() or {}
-        active_vaults = int(row.get("active_vaults") or 0)
-        eligible_vaults = int(row.get("eligible_vaults") or 0)
-        active_tvl = float(row.get("active_tvl_usd") or 0.0)
-        eligible_tvl = float(row.get("eligible_tvl_usd") or 0.0)
-
-        out["global"] = {
-            "active_vaults": active_vaults,
-            "eligible_vaults": eligible_vaults,
-            "excluded_vaults": max(0, active_vaults - eligible_vaults),
-            "missing_metrics": int(row.get("missing_metrics") or 0),
-            "below_tvl": int(row.get("below_tvl") or 0),
-            "low_points": int(row.get("low_points") or 0),
-            "active_tvl_usd": active_tvl,
-            "eligible_tvl_usd": eligible_tvl,
-            "excluded_tvl_usd": max(0.0, active_tvl - eligible_tvl),
-        }
-
-        cur.execute(
-            f"""
-            WITH base AS (
-                SELECT
-                    COALESCE(d.chain_id, -1) AS chain_id,
-                    COALESCE(d.tvl_usd, 0.0) AS tvl_usd,
-                    (m.vault_address IS NOT NULL) AS has_metrics,
-                    (m.apy_30d IS NOT NULL) AS has_scoreable_apy,
-                    (COALESCE(d.tvl_usd, 0.0) >= %(min_tvl_usd)s) AS pass_tvl,
-                    (COALESCE(m.points_count, 0) >= %(min_points)s) AS pass_points
-                FROM vault_dim d
-                LEFT JOIN vault_metrics_latest m ON m.chain_id = d.chain_id AND m.vault_address = d.vault_address
-                WHERE {_user_visible_filter_sql("d", include_retired=False)}
-            )
-            SELECT
+                GROUPING(chain_id, category) AS grp,
                 chain_id,
-                COUNT(*) AS active_vaults,
-                COUNT(*) FILTER (WHERE has_scoreable_apy AND pass_tvl AND pass_points) AS eligible_vaults,
-                COUNT(*) FILTER (WHERE NOT has_metrics OR (pass_points AND NOT has_scoreable_apy)) AS missing_metrics,
-                COUNT(*) FILTER (WHERE has_scoreable_apy AND NOT pass_tvl) AS below_tvl,
-                COUNT(*) FILTER (WHERE has_metrics AND pass_tvl AND NOT pass_points) AS low_points,
-                SUM(tvl_usd) AS active_tvl_usd,
-                SUM(tvl_usd) FILTER (WHERE has_scoreable_apy AND pass_tvl AND pass_points) AS eligible_tvl_usd
-            FROM base
-            GROUP BY chain_id
-            ORDER BY eligible_tvl_usd DESC NULLS LAST, active_tvl_usd DESC
-            LIMIT %(split_limit)s
-            """,
-            params,
-        )
-        out["by_chain"] = cur.fetchall()
-
-        cur.execute(
-            f"""
-            WITH base AS (
-                SELECT
-                    COALESCE(NULLIF(d.category, ''), 'unknown') AS category,
-                    COALESCE(d.tvl_usd, 0.0) AS tvl_usd,
-                    (m.vault_address IS NOT NULL) AS has_metrics,
-                    (m.apy_30d IS NOT NULL) AS has_scoreable_apy,
-                    (COALESCE(d.tvl_usd, 0.0) >= %(min_tvl_usd)s) AS pass_tvl,
-                    (COALESCE(m.points_count, 0) >= %(min_points)s) AS pass_points
-                FROM vault_dim d
-                LEFT JOIN vault_metrics_latest m ON m.chain_id = d.chain_id AND m.vault_address = d.vault_address
-                WHERE {_user_visible_filter_sql("d", include_retired=False)}
-            )
-            SELECT
                 category,
                 COUNT(*) AS active_vaults,
                 COUNT(*) FILTER (WHERE has_scoreable_apy AND pass_tvl AND pass_points) AS eligible_vaults,
@@ -425,13 +290,65 @@ def _coverage_snapshot(
                 SUM(tvl_usd) AS active_tvl_usd,
                 SUM(tvl_usd) FILTER (WHERE has_scoreable_apy AND pass_tvl AND pass_points) AS eligible_tvl_usd
             FROM base
-            GROUP BY category
-            ORDER BY eligible_tvl_usd DESC NULLS LAST, active_tvl_usd DESC
-            LIMIT %(split_limit)s
+            GROUP BY GROUPING SETS ((), (chain_id), (category))
             """,
             params,
         )
-        out["by_category"] = cur.fetchall()
+        by_chain: list[dict[str, object]] = []
+        by_category: list[dict[str, object]] = []
+        for row in cur.fetchall():
+            grp = row["grp"]
+            if grp == 3:
+                active_vaults = int(row.get("active_vaults") or 0)
+                eligible_vaults = int(row.get("eligible_vaults") or 0)
+                active_tvl = float(row.get("active_tvl_usd") or 0.0)
+                eligible_tvl = float(row.get("eligible_tvl_usd") or 0.0)
+                out["global"] = {
+                    "active_vaults": active_vaults,
+                    "eligible_vaults": eligible_vaults,
+                    "excluded_vaults": max(0, active_vaults - eligible_vaults),
+                    "missing_metrics": int(row.get("missing_metrics") or 0),
+                    "below_tvl": int(row.get("below_tvl") or 0),
+                    "low_points": int(row.get("low_points") or 0),
+                    "active_tvl_usd": active_tvl,
+                    "eligible_tvl_usd": eligible_tvl,
+                    "excluded_tvl_usd": max(0.0, active_tvl - eligible_tvl),
+                }
+            elif grp == 1:
+                by_chain.append(
+                    {
+                        "chain_id": row["chain_id"],
+                        "active_vaults": row["active_vaults"],
+                        "eligible_vaults": row["eligible_vaults"],
+                        "missing_metrics": row["missing_metrics"],
+                        "below_tvl": row["below_tvl"],
+                        "low_points": row["low_points"],
+                        "active_tvl_usd": row["active_tvl_usd"],
+                        "eligible_tvl_usd": row["eligible_tvl_usd"],
+                    }
+                )
+            elif grp == 2:
+                by_category.append(
+                    {
+                        "category": row["category"],
+                        "active_vaults": row["active_vaults"],
+                        "eligible_vaults": row["eligible_vaults"],
+                        "missing_metrics": row["missing_metrics"],
+                        "below_tvl": row["below_tvl"],
+                        "low_points": row["low_points"],
+                        "active_tvl_usd": row["active_tvl_usd"],
+                        "eligible_tvl_usd": row["eligible_tvl_usd"],
+                    }
+                )
+        def sort_cov(item: dict[str, object]) -> tuple[bool, float, float]:
+            return (
+                item["eligible_tvl_usd"] is None,
+                -(float(item["eligible_tvl_usd"]) if item["eligible_tvl_usd"] is not None else 0.0),
+                -float(item["active_tvl_usd"] or 0.0),
+            )
+
+        out["by_chain"] = sorted(by_chain, key=sort_cov)[:split_limit]
+        out["by_category"] = sorted(by_category, key=sort_cov)[:split_limit]
     return out
 
 

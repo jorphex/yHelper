@@ -11,7 +11,6 @@ from app.analytics_service import (
     BOUNDED_REALIZED_APY_SQL,
     _changes_base_cte,
     _composition_query,
-    _fetch_change_movers,
 )
 from app.common import (
     _aggregate_tvl_sql,
@@ -84,91 +83,101 @@ def discover(
     # Locked shares are already assets of the parent vault. Show the option,
     # without counting those assets twice in aggregate TVL or yield weights.
     owned_tvl = _aggregate_tvl_sql("d")
+    selected_chain_cond = "d.chain_id = %(chain_id)s" if chain_id is not None else "TRUE"
     if chain_id is not None:
         selected_where += " AND d.chain_id = %(chain_id)s"
         params["chain_id"] = chain_id
 
-    with connect(row_factory=dict_row) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                f"""
+    with connect(row_factory=dict_row) as conn, conn.cursor() as cur:
+        cur.execute(
+            f"""
+            WITH base AS (
                 SELECT
-                    COUNT(*) AS visible_vaults,
-                    COUNT(*) FILTER (
-                        WHERE ({realized_apy_sql}) IS NOT NULL AND COALESCE(m.points_count, 0) >= %(min_points)s
-                    ) AS with_realized_apy,
-                    COUNT(*) FILTER (
-                        WHERE ({realized_apy_sql}) IS NULL OR COALESCE(m.points_count, 0) < %(min_points)s
-                    ) AS without_realized_apy
+                    d.chain_id,
+                    COALESCE(d.tvl_usd, 0.0) AS raw_tvl_usd,
+                    {owned_tvl} AS owned_tvl_usd,
+                    m.apy_30d AS raw_apy_30d,
+                    {realized_apy_sql} AS realized_apy_30d,
+                    (COALESCE(m.points_count, 0) >= %(min_points)s) AS has_points,
+                    (COALESCE(m.points_count, 0) >= %(min_points)s OR {locked_sql}) AS is_eligible,
+                    ((COALESCE(m.points_count, 0) >= %(min_points)s OR {locked_sql}) AND {selected_chain_cond}) AS is_selected
                 FROM vault_dim d
                 LEFT JOIN vault_metrics_latest m
                   ON m.chain_id = d.chain_id AND m.vault_address = d.vault_address
                 WHERE {base_where}
-                """,
-                params,
             )
-            coverage = cur.fetchone() or {}
-            cur.execute(
-                f"""
-                SELECT d.chain_id, COUNT(*) AS vaults
-                FROM vault_dim d
-                LEFT JOIN vault_metrics_latest m
-                  ON m.chain_id = d.chain_id AND m.vault_address = d.vault_address
-                WHERE {eligible_where}
-                GROUP BY d.chain_id
-                ORDER BY SUM(COALESCE(d.tvl_usd, 0.0)) DESC, d.chain_id
-                """,
-                params,
-            )
-            chains = cur.fetchall()
-            cur.execute(
-                f"""
-                SELECT
-                    COUNT(*) AS vaults,
-                    SUM({owned_tvl}) AS total_tvl_usd,
-                    MAX({realized_apy_sql}) AS best_realized_apy_30d,
-                    MIN({realized_apy_sql}) AS worst_realized_apy_30d,
-                    MAX({realized_apy_sql}) - MIN({realized_apy_sql}) AS realized_spread_30d,
-                    CASE
-                        WHEN SUM({owned_tvl}) FILTER (WHERE m.apy_30d IS NOT NULL) > 0
-                        THEN SUM(({owned_tvl}) * {realized_apy_sql})
-                             FILTER (WHERE m.apy_30d IS NOT NULL)
-                             / SUM({owned_tvl}) FILTER (WHERE m.apy_30d IS NOT NULL)
-                        ELSE NULL
-                    END AS tvl_weighted_realized_apy_30d
-                FROM vault_dim d
-                LEFT JOIN vault_metrics_latest m
-                  ON m.chain_id = d.chain_id AND m.vault_address = d.vault_address
-                WHERE {selected_where}
-                """,
-                params,
-            )
-            summary = cur.fetchone() or {}
-            total = int(summary.get("vaults", 0) or 0)
-            cur.execute(
-                f"""
-                SELECT
-                    d.vault_address,
-                    d.chain_id,
-                    d.symbol,
-                    d.token_symbol,
-                    {_market_group_sql("d")} AS market,
-                    d.tvl_usd,
-                    {owned_tvl} AS aggregate_tvl_usd,
-                    d.est_apy,
-                    {realized_apy_sql} AS realized_apy_30d,
-                    {momentum_sql} AS momentum_7d_30d
-                FROM vault_dim d
-                LEFT JOIN vault_metrics_latest m
-                  ON m.chain_id = d.chain_id AND m.vault_address = d.vault_address
-                WHERE {selected_where}
-                ORDER BY {sort_sql} {order_sql}, d.tvl_usd DESC, d.chain_id, d.vault_address
-                LIMIT %(limit)s OFFSET %(offset)s
-                """,
-                params,
-            )
-            rows = cur.fetchall()
-            source_freshness = _kong_source_freshness(cur)
+            SELECT
+                GROUPING(chain_id) AS grp,
+                chain_id,
+                COUNT(*) AS visible_vaults,
+                COUNT(*) FILTER (WHERE realized_apy_30d IS NOT NULL AND has_points) AS with_realized_apy,
+                COUNT(*) FILTER (WHERE realized_apy_30d IS NULL OR NOT has_points) AS without_realized_apy,
+                COUNT(*) FILTER (WHERE is_eligible) AS eligible_vaults,
+                SUM(raw_tvl_usd) FILTER (WHERE is_eligible) AS eligible_raw_tvl_usd,
+                COUNT(*) FILTER (WHERE is_selected) AS vaults,
+                SUM(owned_tvl_usd) FILTER (WHERE is_selected) AS total_tvl_usd,
+                MAX(realized_apy_30d) FILTER (WHERE is_selected) AS best_realized_apy_30d,
+                MIN(realized_apy_30d) FILTER (WHERE is_selected) AS worst_realized_apy_30d,
+                MAX(realized_apy_30d) FILTER (WHERE is_selected) - MIN(realized_apy_30d) FILTER (WHERE is_selected) AS realized_spread_30d,
+                CASE
+                    WHEN SUM(owned_tvl_usd) FILTER (WHERE is_selected AND raw_apy_30d IS NOT NULL) > 0
+                    THEN SUM(owned_tvl_usd * realized_apy_30d)
+                         FILTER (WHERE is_selected AND raw_apy_30d IS NOT NULL)
+                         / SUM(owned_tvl_usd) FILTER (WHERE is_selected AND raw_apy_30d IS NOT NULL)
+                    ELSE NULL
+                END AS tvl_weighted_realized_apy_30d
+            FROM base
+            GROUP BY GROUPING SETS ((), (chain_id))
+            """,
+            params,
+        )
+        coverage: dict[str, object] = {}
+        summary: dict[str, object] = {}
+        chain_rows: list[tuple[float, int, int]] = []
+        for row in cur.fetchall():
+            if row["grp"] == 1:
+                coverage = {
+                    "visible_vaults": row["visible_vaults"],
+                    "with_realized_apy": row["with_realized_apy"],
+                    "without_realized_apy": row["without_realized_apy"],
+                }
+                summary = {
+                    "vaults": row["vaults"],
+                    "total_tvl_usd": row["total_tvl_usd"],
+                    "best_realized_apy_30d": row["best_realized_apy_30d"],
+                    "worst_realized_apy_30d": row["worst_realized_apy_30d"],
+                    "realized_spread_30d": row["realized_spread_30d"],
+                    "tvl_weighted_realized_apy_30d": row["tvl_weighted_realized_apy_30d"],
+                }
+            elif int(row["eligible_vaults"] or 0) > 0:
+                chain_rows.append((float(row["eligible_raw_tvl_usd"] or 0.0), int(row["chain_id"]), int(row["eligible_vaults"])))
+        chain_rows.sort(key=lambda item: (-item[0], item[1]))
+        chains = [{"chain_id": cid, "vaults": count} for _, cid, count in chain_rows]
+        total = int(summary.get("vaults", 0) or 0)
+        cur.execute(
+            f"""
+            SELECT
+                d.vault_address,
+                d.chain_id,
+                d.symbol,
+                d.token_symbol,
+                {_market_group_sql("d")} AS market,
+                d.tvl_usd,
+                {owned_tvl} AS aggregate_tvl_usd,
+                d.est_apy,
+                {realized_apy_sql} AS realized_apy_30d,
+                {momentum_sql} AS momentum_7d_30d
+            FROM vault_dim d
+            LEFT JOIN vault_metrics_latest m
+              ON m.chain_id = d.chain_id AND m.vault_address = d.vault_address
+            WHERE {selected_where}
+            ORDER BY {sort_sql} {order_sql}, d.tvl_usd DESC, d.chain_id, d.vault_address
+            LIMIT %(limit)s OFFSET %(offset)s
+            """,
+            params,
+        )
+        rows = cur.fetchall()
+        source_freshness = _kong_source_freshness(cur)
 
     visible = int(coverage.get("visible_vaults") or 0)
     covered = int(coverage.get("with_realized_apy") or 0)
@@ -269,7 +278,6 @@ def changes(
     threshold_seconds = 2 * window_seconds if stale_threshold == "auto" else WINDOW_SECONDS[stale_threshold]
     params: dict[str, object] = {
         "window_sec": window_seconds,
-        "stale_threshold_sec": threshold_seconds,
         "min_tvl_usd": min_tvl_usd,
         "min_points": min_points,
         "apy_min": APY_MIN,
@@ -280,38 +288,79 @@ def changes(
     if max_vaults is not None:
         params["max_vaults"] = max_vaults
     base_cte = _changes_base_cte(max_vaults=max_vaults, filter_market=True)
-    comparable = "n.apy_window_raw IS NOT NULL AND n.apy_prev_window_raw IS NOT NULL"
 
-    with connect(row_factory=dict_row) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                base_cte
-                + f"""
-                SELECT
-                    COUNT(*) AS vaults_eligible,
-                    COUNT(*) FILTER (WHERE {comparable}) AS vaults_with_change,
-                    SUM(n.aggregate_tvl_usd) FILTER (WHERE {comparable}) AS tracked_tvl_usd,
-                    COUNT(*) FILTER (WHERE {comparable} AND n.realized_apy_window > n.realized_apy_prev_window) AS riser_vaults,
-                    COUNT(*) FILTER (WHERE {comparable} AND n.realized_apy_window < n.realized_apy_prev_window) AS faller_vaults,
-                    COUNT(*) FILTER (WHERE {comparable} AND n.realized_apy_window = n.realized_apy_prev_window) AS flat_vaults,
-                    SUM(n.aggregate_tvl_usd) FILTER (WHERE {comparable} AND n.realized_apy_window > n.realized_apy_prev_window) AS riser_tvl_usd,
-                    SUM(n.aggregate_tvl_usd) FILTER (WHERE {comparable} AND n.realized_apy_window < n.realized_apy_prev_window) AS faller_tvl_usd,
-                    CASE WHEN SUM(n.aggregate_tvl_usd) FILTER (WHERE {comparable}) > 0
-                         THEN SUM(n.aggregate_tvl_usd * (n.realized_apy_window - n.realized_apy_prev_window)) FILTER (WHERE {comparable})
-                              / SUM(n.aggregate_tvl_usd) FILTER (WHERE {comparable})
-                         ELSE NULL END AS tvl_weighted_delta,
-                    MIN(n.age_seconds) FILTER (WHERE {comparable}) AS newest_comparison_age_seconds,
-                    COUNT(*) FILTER (WHERE {comparable} AND n.age_seconds > %(stale_threshold_sec)s) AS stale_comparisons
-                FROM normalized n
-                """,
-                params,
-            )
-            summary = cur.fetchone() or {}
-            movers = _fetch_change_movers(cur, base_cte=base_cte, params=params, limit=limit)
-            source_freshness = _kong_source_freshness(cur)
-    tracked = int(summary.get("vaults_with_change") or 0)
-    stale = int(summary.pop("stale_comparisons", 0) or 0)
-    newest_age = summary.pop("newest_comparison_age_seconds", None)
+    with connect(row_factory=dict_row) as conn, conn.cursor() as cur:
+        cur.execute(
+            base_cte
+            + """
+            SELECT
+                n.vault_address,
+                n.chain_id,
+                n.symbol,
+                n.token_symbol,
+                n.tvl_usd,
+                n.aggregate_tvl_usd,
+                n.est_apy,
+                n.realized_apy_window,
+                n.realized_apy_prev_window,
+                n.age_seconds
+            FROM normalized n
+            """,
+            params,
+        )
+        all_rows = cur.fetchall()
+        source_freshness = _kong_source_freshness(cur)
+
+    risers_all: list[dict[str, object]] = []
+    fallers_all: list[dict[str, object]] = []
+    flat_vaults = 0
+    tracked_tvl = 0.0
+    riser_tvl = 0.0
+    faller_tvl = 0.0
+    weighted_delta_num = 0.0
+    newest_age: int | None = None
+    stale = 0
+    tracked = 0
+    for row in all_rows:
+        if row["realized_apy_window"] is None or row["realized_apy_prev_window"] is None:
+            continue
+        tracked += 1
+        agg_tvl = float(row["aggregate_tvl_usd"] or 0.0)
+        delta = float(row["realized_apy_window"]) - float(row["realized_apy_prev_window"])
+        tracked_tvl += agg_tvl
+        weighted_delta_num += agg_tvl * delta
+        age = row["age_seconds"]
+        if age is not None:
+            if newest_age is None or age < newest_age:
+                newest_age = age
+            if age > threshold_seconds:
+                stale += 1
+        if delta > 0:
+            riser_tvl += agg_tvl
+            risers_all.append({**row, "delta_apy": delta})
+        elif delta < 0:
+            faller_tvl += agg_tvl
+            fallers_all.append({**row, "delta_apy": delta})
+        else:
+            flat_vaults += 1
+
+    risers_all.sort(
+        key=lambda r: (-float(r["delta_apy"]), -float(r["tvl_usd"] or 0.0), int(r["chain_id"]), str(r["vault_address"]))
+    )
+    fallers_all.sort(
+        key=lambda r: (float(r["delta_apy"]), -float(r["tvl_usd"] or 0.0), int(r["chain_id"]), str(r["vault_address"]))
+    )
+    summary = {
+        "vaults_eligible": len(all_rows),
+        "vaults_with_change": tracked,
+        "tracked_tvl_usd": tracked_tvl if tracked else None,
+        "riser_vaults": len(risers_all),
+        "faller_vaults": len(fallers_all),
+        "flat_vaults": flat_vaults,
+        "riser_tvl_usd": riser_tvl if risers_all else None,
+        "faller_tvl_usd": faller_tvl if fallers_all else None,
+        "tvl_weighted_delta": (weighted_delta_num / tracked_tvl) if tracked_tvl > 0 else None,
+    }
     return {
         "source_freshness": source_freshness,
         "window": {"name": window, "stale_after_seconds": threshold_seconds},
@@ -322,5 +371,8 @@ def changes(
             "current_comparisons": max(0, tracked - stale),
             "tracked_comparisons": tracked,
         },
-        "movers": movers,
+        "movers": {
+            "risers": risers_all[:limit],
+            "fallers": fallers_all[:limit],
+        },
     }

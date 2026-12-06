@@ -172,7 +172,7 @@ def _styfi_summary_snapshot(cur: psycopg.Cursor) -> dict[str, object]:
     }
 
 
-def _styfi_reward_token(cur: psycopg.Cursor) -> dict[str, object]:
+def _styfi_reward_epoch_state(cur: psycopg.Cursor) -> tuple[dict[str, object], dict[str, object] | None]:
     cur.execute(
         """
         SELECT payload
@@ -185,7 +185,11 @@ def _styfi_reward_token(cur: psycopg.Cursor) -> dict[str, object]:
     )
     row = cur.fetchone() or {}
     payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
-    reward_token = payload.get("reward_token") if isinstance(payload, dict) else None
+    return _parse_styfi_reward_token(payload), _parse_styfi_current_reward_state(payload)
+
+
+def _parse_styfi_reward_token(payload: dict[str, object]) -> dict[str, object]:
+    reward_token = payload.get("reward_token")
     if not isinstance(reward_token, dict):
         return dict(STYFI_REWARD_TOKEN_DEFAULT)
     decimals = reward_token.get("decimals")
@@ -202,20 +206,8 @@ def _styfi_reward_token(cur: psycopg.Cursor) -> dict[str, object]:
     }
 
 
-def _styfi_current_reward_state(cur: psycopg.Cursor) -> dict[str, object] | None:
-    cur.execute(
-        """
-        SELECT payload
-        FROM styfi_sync_state
-        WHERE stream_name = %(stream_name)s
-          AND chain_id = %(chain_id)s
-        LIMIT 1
-        """,
-        {"stream_name": "styfi_reward_epoch", "chain_id": STYFI_CHAIN_ID},
-    )
-    row = cur.fetchone() or {}
-    payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
-    state = payload.get("current_reward_state") if isinstance(payload, dict) else None
+def _parse_styfi_current_reward_state(payload: dict[str, object]) -> dict[str, object] | None:
+    state = payload.get("current_reward_state")
     if not isinstance(state, dict):
         return None
 
@@ -284,21 +276,9 @@ def _styfi_current_reward_state(cur: psycopg.Cursor) -> dict[str, object] | None
         "styfix_estimated_apr": verified_apr("styfix_estimated_apr"),
         "styfix_projected_reward": reward(styfix.get("projected_rewards_raw")),
         "styfix_projected_apr": bps(styfix.get("projected_apr_bps")),
-        "liquid_lockers_staked": _to_float_or_none(
-            (int(liquid_lockers.get("staked_raw")) / STYFI_SITE_REWARD_SCALE)
-            if liquid_lockers.get("staked_raw") is not None
-            else None
-        ),
-        "liquid_lockers_participating": _to_float_or_none(
-            (int(liquid_lockers.get("participating_raw")) / STYFI_SITE_REWARD_SCALE)
-            if liquid_lockers.get("participating_raw") is not None
-            else None
-        ),
-        "migrated_yfi": _to_float_or_none(
-            (int(migrations.get("migrated_yfi_raw")) / STYFI_SITE_REWARD_SCALE)
-            if migrations.get("migrated_yfi_raw") is not None
-            else None
-        ),
+        "liquid_lockers_staked": reward(liquid_lockers.get("staked_raw")),
+        "liquid_lockers_participating": reward(liquid_lockers.get("participating_raw")),
+        "migrated_yfi": reward(migrations.get("migrated_yfi_raw")),
     }
 
 

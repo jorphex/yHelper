@@ -47,7 +47,6 @@ def asset_vaults(
         "token_symbol": token_symbol.strip(),
         "min_tvl_usd": min_tvl_usd,
         "min_points": min_points,
-        "limit": limit,
     }
     if max_vaults is not None:
         params["max_vaults"] = max_vaults
@@ -72,42 +71,37 @@ def asset_vaults(
               {rank_clause}
         )
     """
-    with connect(row_factory=dict_row) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                filtered_cte
-                + """
-                SELECT
-                    COUNT(*) AS vaults,
-                    COUNT(DISTINCT chain_id) AS chains,
-                    COALESCE(SUM(aggregate_tvl_usd), 0.0) AS total_tvl_usd,
-                    MAX(realized_apy_30d) AS best_realized_apy_30d,
-                    MIN(realized_apy_30d) AS worst_realized_apy_30d,
-                    MAX(realized_apy_30d) - MIN(realized_apy_30d) AS realized_spread_30d,
-                    CASE
-                        WHEN SUM(aggregate_tvl_usd) FILTER (WHERE realized_apy_30d IS NOT NULL) > 0
-                        THEN SUM(aggregate_tvl_usd * realized_apy_30d)
-                             FILTER (WHERE realized_apy_30d IS NOT NULL)
-                             / SUM(aggregate_tvl_usd) FILTER (WHERE realized_apy_30d IS NOT NULL)
-                        ELSE NULL
-                    END AS weighted_realized_apy_30d
-                FROM filtered
-                """,
-                params,
-            )
-            summary = cur.fetchone() or {}
-            cur.execute(
-                filtered_cte
-                + """
-                SELECT vault_address, chain_id, symbol, tvl_usd, aggregate_tvl_usd, est_apy,
-                       realized_apy_30d, momentum_7d_30d
-                FROM filtered
-                ORDER BY realized_apy_30d DESC NULLS LAST, tvl_usd DESC
-                LIMIT %(limit)s
-                """,
-                params,
-            )
-            rows = cur.fetchall()
+    with connect(row_factory=dict_row) as conn, conn.cursor() as cur:
+        cur.execute(
+            filtered_cte
+            + """
+            SELECT vault_address, chain_id, symbol, tvl_usd, aggregate_tvl_usd, est_apy,
+                   realized_apy_30d, momentum_7d_30d
+            FROM filtered
+            ORDER BY realized_apy_30d DESC NULLS LAST, tvl_usd DESC
+            """,
+            params,
+        )
+        all_rows = cur.fetchall()
+
+    apys = [float(r["realized_apy_30d"]) for r in all_rows if r["realized_apy_30d"] is not None]
+    best_apy = max(apys) if apys else None
+    worst_apy = min(apys) if apys else None
+    weighted_den = sum(float(r["aggregate_tvl_usd"] or 0.0) for r in all_rows if r["realized_apy_30d"] is not None)
+    weighted_num = sum(
+        float(r["aggregate_tvl_usd"] or 0.0) * float(r["realized_apy_30d"])
+        for r in all_rows
+        if r["realized_apy_30d"] is not None
+    )
+    summary = {
+        "vaults": len(all_rows),
+        "chains": len({r["chain_id"] for r in all_rows}),
+        "total_tvl_usd": sum(float(r["aggregate_tvl_usd"] or 0.0) for r in all_rows),
+        "best_realized_apy_30d": best_apy,
+        "worst_realized_apy_30d": worst_apy,
+        "realized_spread_30d": (best_apy - worst_apy) if (best_apy is not None and worst_apy is not None) else None,
+        "weighted_realized_apy_30d": (weighted_num / weighted_den) if weighted_den > 0 else None,
+    }
     return {
         "token_symbol": token_symbol.upper(),
         "identity": "exact_token_symbol",
@@ -119,5 +113,5 @@ def asset_vaults(
         },
         "realized_apy_policy": {"kind": "bounded", "min": APY_MIN, "max": APY_MAX},
         "summary": summary,
-        "rows": rows,
+        "rows": all_rows[:limit],
     }

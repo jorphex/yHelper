@@ -26,55 +26,18 @@ def _scope_row(row: dict[str, Any] | None, *, criteria: dict[str, Any]) -> dict[
 
 
 def _catalog_accounting_snapshot(cur: psycopg.Cursor) -> dict[str, Any]:
+    active_filter = "catalog_is_yearn = TRUE AND is_hidden = FALSE AND is_retired = FALSE"
     cur.execute(
-        """
+        f"""
         SELECT
-            COUNT(*) AS vaults,
-            COUNT(*) FILTER (WHERE tvl_usd IS NOT NULL) AS tvl_known_vaults,
-            COUNT(*) FILTER (WHERE tvl_usd IS NULL) AS tvl_unknown_vaults,
-            SUM(tvl_usd) AS gross_tvl_usd
-        FROM vault_dim
-        WHERE active = TRUE
-          AND origin = 'yearn'
-        """
-    )
-    all_products = _scope_row(
-        cur.fetchone(),
-        criteria={
-            "active_snapshot_record": True,
-            "origin": "yearn",
-            "tvl_method": "gross_non_additive_product_sum",
-        },
-    )
-    cur.execute(
-        """
-        SELECT
-            COUNT(*) AS vaults,
-            COUNT(*) FILTER (WHERE tvl_usd IS NOT NULL) AS tvl_known_vaults,
-            COUNT(*) FILTER (WHERE tvl_usd IS NULL) AS tvl_unknown_vaults,
-            SUM(tvl_usd) AS gross_tvl_usd
-        FROM vault_dim
-        WHERE active = TRUE
-          AND origin = 'yearn'
-          AND catalog_is_yearn = TRUE
-          AND is_hidden = FALSE
-          AND is_retired = FALSE
-        """
-    )
-    active_yearn = _scope_row(
-        cur.fetchone(),
-        criteria={
-            "active_snapshot_record": True,
-            "origin": "yearn",
-            "inclusion_is_yearn": True,
-            "exclude_hidden": True,
-            "exclude_retired": True,
-            "tvl_method": "gross_non_additive_product_sum",
-        },
-    )
-    cur.execute(
-        """
-        SELECT
+            COUNT(*) AS all_vaults,
+            COUNT(*) FILTER (WHERE tvl_usd IS NOT NULL) AS all_tvl_known,
+            COUNT(*) FILTER (WHERE tvl_usd IS NULL) AS all_tvl_unknown,
+            SUM(tvl_usd) AS all_gross_tvl_usd,
+            COUNT(*) FILTER (WHERE {active_filter}) AS active_vaults,
+            COUNT(*) FILTER (WHERE {active_filter} AND tvl_usd IS NOT NULL) AS active_tvl_known,
+            COUNT(*) FILTER (WHERE {active_filter} AND tvl_usd IS NULL) AS active_tvl_unknown,
+            SUM(tvl_usd) FILTER (WHERE {active_filter}) AS active_gross_tvl_usd,
             COUNT(*) FILTER (WHERE catalog_is_yearn = FALSE) AS excluded_by_inclusion,
             COUNT(*) FILTER (WHERE catalog_is_yearn IS NULL) AS unknown_inclusion,
             COUNT(*) FILTER (WHERE is_hidden = TRUE) AS hidden,
@@ -84,16 +47,45 @@ def _catalog_accounting_snapshot(cur: psycopg.Cursor) -> dict[str, Any]:
           AND origin = 'yearn'
         """
     )
-    lifecycle = cur.fetchone() or {}
+    row = cur.fetchone() or {}
+    all_products = _scope_row(
+        {
+            "vaults": row.get("all_vaults"),
+            "tvl_known_vaults": row.get("all_tvl_known"),
+            "tvl_unknown_vaults": row.get("all_tvl_unknown"),
+            "gross_tvl_usd": row.get("all_gross_tvl_usd"),
+        },
+        criteria={
+            "active_snapshot_record": True,
+            "origin": "yearn",
+            "tvl_method": "gross_non_additive_product_sum",
+        },
+    )
+    active_yearn = _scope_row(
+        {
+            "vaults": row.get("active_vaults"),
+            "tvl_known_vaults": row.get("active_tvl_known"),
+            "tvl_unknown_vaults": row.get("active_tvl_unknown"),
+            "gross_tvl_usd": row.get("active_gross_tvl_usd"),
+        },
+        criteria={
+            "active_snapshot_record": True,
+            "origin": "yearn",
+            "inclusion_is_yearn": True,
+            "exclude_hidden": True,
+            "exclude_retired": True,
+            "tvl_method": "gross_non_additive_product_sum",
+        },
+    )
     return {
         "source": "kong_rest",
         "all_products": all_products,
         "active_yearn": active_yearn,
         "flag_counts": {
-            "excluded_by_inclusion": int(lifecycle.get("excluded_by_inclusion") or 0),
-            "unknown_inclusion": int(lifecycle.get("unknown_inclusion") or 0),
-            "hidden": int(lifecycle.get("hidden") or 0),
-            "retired": int(lifecycle.get("retired") or 0),
+            "excluded_by_inclusion": int(row.get("excluded_by_inclusion") or 0),
+            "unknown_inclusion": int(row.get("unknown_inclusion") or 0),
+            "hidden": int(row.get("hidden") or 0),
+            "retired": int(row.get("retired") or 0),
             "note": "Flags overlap; these counts are not a partition of all products.",
         },
         "warning": "Product TVLs overlap and are not protocol TVL.",

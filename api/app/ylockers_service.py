@@ -61,6 +61,82 @@ def _scaled(raw: int | Decimal, decimals: int) -> float:
     return float(Decimal(raw) / Decimal(10**decimals))
 
 
+def _coverage_start(state: dict[str, object] | None, observed_at: object) -> int | None:
+    if not state or state.get("cursor") is None or not isinstance(observed_at, datetime):
+        return None
+    payload = state.get("payload")
+    indexed_from = payload.get("indexed_from") if isinstance(payload, dict) else None
+    if (
+        isinstance(indexed_from, int)
+        and not isinstance(indexed_from, bool)
+        and 0 <= indexed_from <= observed_at.timestamp()
+    ):
+        return indexed_from
+    return None
+
+
+def _product_freshness(product: str, state: dict[str, object] | None, now: datetime) -> dict[str, object]:
+    observed_at = state.get("observed_at") if state else None
+    payload = state.get("payload") if state else None
+    payload = payload if isinstance(payload, dict) else {}
+    age_seconds = max(0, int((now - observed_at).total_seconds())) if isinstance(observed_at, datetime) else None
+    return {
+        "product": product,
+        "product_label": YLOCKER_PRODUCTS[product]["label"],
+        "indexed_through_block": int(state["cursor"]) if state and state.get("cursor") is not None else None,
+        "indexed_through": _utc_iso(observed_at if isinstance(observed_at, datetime) else None),
+        "age_seconds": age_seconds,
+        "status": str(payload.get("status") or "unavailable"),
+    }
+
+
+def _format_event_row(row: dict[str, object]) -> dict[str, object]:
+    decimals = int(YLOCKER_REWARD_TOKEN["decimals"])
+    asset_decimals = int(YLOCKER_REWARD_TOKEN["asset_decimals"])
+    return {
+        "block_number": int(row["block_number"]),
+        "block_time": _utc_iso(row["block_time"]),
+        "tx_hash": row["tx_hash"],
+        "log_index": int(row["log_index"]),
+        "depositor_address": row["depositor_address"],
+        "reward_shares_raw": str(row["reward_shares_raw"]),
+        "reward_shares": _scaled(row["reward_shares_raw"], decimals),
+        "pps_raw": str(row["pps_raw"]),
+        "pps_at_deposit": _scaled(row["pps_raw"], decimals),
+        "value_crvusd_raw": str(row["reward_assets_raw"]),
+        "value_crvusd_at_deposit": _scaled(row["reward_assets_raw"], asset_decimals),
+    }
+
+
+def _format_finalized_cycle(
+    *,
+    product: str,
+    native_week: int,
+    cycle_start: datetime,
+    cycle_end: datetime,
+    history_complete: bool,
+    rows: list[dict[str, object]],
+    include_events: bool,
+) -> dict[str, object]:
+    shares_raw = sum((Decimal(row["reward_shares_raw"]) for row in rows), Decimal(0))
+    assets_raw = sum((Decimal(row["reward_assets_raw"]) for row in rows), Decimal(0))
+    return {
+        "product": product,
+        "product_label": YLOCKER_PRODUCTS[product]["label"],
+        "native_week": native_week,
+        "cycle_start": _utc_iso(cycle_start),
+        "cycle_end": _utc_iso(cycle_end),
+        "status": "finalized",
+        "history_complete": history_complete,
+        "event_count": len(rows),
+        "reward_shares_raw": str(shares_raw),
+        "reward_shares": _scaled(shares_raw, int(YLOCKER_REWARD_TOKEN["decimals"])),
+        "value_crvusd_raw": str(assets_raw),
+        "value_crvusd_at_deposit": _scaled(assets_raw, int(YLOCKER_REWARD_TOKEN["asset_decimals"])),
+        "events": [_format_event_row(row) for row in rows] if include_events else [],
+    }
+
+
 def _build_response(
     cur: psycopg.Cursor,
     *,
@@ -83,14 +159,9 @@ def _build_response(
         payload = payload if isinstance(payload, dict) else {}
         start_time_raw = payload.get("start_time")
         observed_at = state.get("observed_at") if state else None
-        indexed_from = payload.get("indexed_from")
-        if (
-            state and state.get("cursor") is not None
-            and isinstance(observed_at, datetime)
-            and isinstance(indexed_from, int) and not isinstance(indexed_from, bool)
-            and 0 <= indexed_from <= observed_at.timestamp()
-        ):
-            coverage_starts[product] = indexed_from
+        product_cov = _coverage_start(state, observed_at)
+        if product_cov is not None:
+            coverage_starts[product] = product_cov
         start_time = int(start_time_raw) if isinstance(start_time_raw, int) else None
         if start_time is None or not isinstance(observed_at, datetime):
             completed_weeks[product] = []
@@ -99,7 +170,6 @@ def _build_response(
         current_week = max(0, int((observed_at.timestamp() - start_time) // WEEK_SECONDS))
         weeks = list(range(max(-1, current_week - 1), max(-1, current_week - limit - 1), -1))
         completed_weeks[product] = weeks
-        current_start, current_end = _cycle_bounds(start_time, current_week)
         if weeks:
             cycle_start, _ = _cycle_bounds(start_time, weeks[-1])
             earliest_start = cycle_start if earliest_start is None else min(earliest_start, cycle_start)
@@ -167,47 +237,16 @@ def _build_response(
             if cycle_end > now:
                 continue
             rows = cycle_events.get((product, week), [])
-            shares_raw = sum((Decimal(row["reward_shares_raw"]) for row in rows), Decimal(0))
-            assets_raw = sum((Decimal(row["reward_assets_raw"]) for row in rows), Decimal(0))
             cycles.append(
-                {
-                    "product": product,
-                    "product_label": YLOCKER_PRODUCTS[product]["label"],
-                    "native_week": week,
-                    "cycle_start": _utc_iso(cycle_start),
-                    "cycle_end": _utc_iso(cycle_end),
-                    "status": "finalized",
-                    "history_complete": product_coverage_start is not None and product_coverage_start <= cycle_start.timestamp(),
-                    "event_count": len(rows),
-                    "reward_shares_raw": str(shares_raw),
-                    "reward_shares": _scaled(shares_raw, int(YLOCKER_REWARD_TOKEN["decimals"])),
-                    "value_crvusd_raw": str(assets_raw),
-                    "value_crvusd_at_deposit": _scaled(
-                        assets_raw, int(YLOCKER_REWARD_TOKEN["asset_decimals"])
-                    ),
-                    "events": [
-                        {
-                            "block_number": int(row["block_number"]),
-                            "block_time": _utc_iso(row["block_time"]),
-                            "tx_hash": row["tx_hash"],
-                            "log_index": int(row["log_index"]),
-                            "depositor_address": row["depositor_address"],
-                            "reward_shares_raw": str(row["reward_shares_raw"]),
-                            "reward_shares": _scaled(
-                                row["reward_shares_raw"], int(YLOCKER_REWARD_TOKEN["decimals"])
-                            ),
-                            "pps_raw": str(row["pps_raw"]),
-                            "pps_at_deposit": _scaled(row["pps_raw"], int(YLOCKER_REWARD_TOKEN["decimals"])),
-                            "value_crvusd_raw": str(row["reward_assets_raw"]),
-                            "value_crvusd_at_deposit": _scaled(
-                                row["reward_assets_raw"], int(YLOCKER_REWARD_TOKEN["asset_decimals"])
-                            ),
-                        }
-                        for row in rows
-                    ]
-                    if include_events
-                    else [],
-                }
+                _format_finalized_cycle(
+                    product=product,
+                    native_week=week,
+                    cycle_start=cycle_start,
+                    cycle_end=cycle_end,
+                    history_complete=product_coverage_start is not None and product_coverage_start <= cycle_start.timestamp(),
+                    rows=rows,
+                    include_events=include_events,
+                )
             )
     cycles.sort(key=lambda row: (str(row["cycle_end"]), str(row["product"])), reverse=True)
 
@@ -258,23 +297,7 @@ def _build_response(
                 }
             )
 
-    freshness_rows: list[dict[str, object]] = []
-    for product in products:
-        state = states.get(product)
-        observed_at = state.get("observed_at") if state else None
-        payload = state.get("payload") if state else None
-        payload = payload if isinstance(payload, dict) else {}
-        age_seconds = max(0, int((now - observed_at).total_seconds())) if isinstance(observed_at, datetime) else None
-        freshness_rows.append(
-            {
-                "product": product,
-                "product_label": YLOCKER_PRODUCTS[product]["label"],
-                "indexed_through_block": int(state["cursor"]) if state and state.get("cursor") is not None else None,
-                "indexed_through": _utc_iso(observed_at if isinstance(observed_at, datetime) else None),
-                "age_seconds": age_seconds,
-                "status": str(payload.get("status") or "unavailable"),
-            }
-        )
+    freshness_rows = [_product_freshness(product, states.get(product), now) for product in products]
     stale_after = FRESHNESS_SECONDS
     indexed_age = max(0, int((now - indexed_through).total_seconds())) if indexed_through else None
     products_healthy = all(row["status"] in {"success", "up_to_date"} for row in freshness_rows)
@@ -324,30 +347,63 @@ def ylocker_rewards_response(
             )
 
 
-def ylocker_reward_cycle_response(*, product: str, native_week: int) -> tuple[str, dict[str, object] | None]:
-    response = ylocker_rewards_response(
-        product=product,
-        limit=MAX_YLOCKER_HISTORY_WEEKS,
-        include_events=True,
-    )
-    product_freshness = next(
-        row for row in response["freshness"]["products"] if row["product"] == product
-    )
+def _build_cycle_response(
+    cur: psycopg.Cursor,
+    *,
+    product: str,
+    native_week: int,
+    now: datetime,
+) -> tuple[str, dict[str, object] | None]:
+    state = _state_rows(cur, [product]).get(product)
+    product_freshness = _product_freshness(product, state, now)
     if product_freshness["indexed_through_block"] is None:
         return "unavailable", None
-    cycle = next(
-        (row for row in response["cycles"] if int(row["native_week"]) == native_week),
-        None,
-    )
-    if cycle is None:
-        pending = any(
-            int(row["native_week"]) == native_week for row in response["current_cycles"]
-        )
-        return ("pending" if pending else "missing"), None
-    if not cycle["history_complete"]:
+    observed_at = state.get("observed_at") if state else None
+    payload = state.get("payload") if state else None
+    start_time_raw = payload.get("start_time") if isinstance(payload, dict) else None
+    start_time = int(start_time_raw) if isinstance(start_time_raw, int) else None
+    if start_time is None or not isinstance(observed_at, datetime):
+        return "missing", None
+    current_week = max(0, int((observed_at.timestamp() - start_time) // WEEK_SECONDS))
+    if native_week == current_week:
+        return "pending", None
+    if native_week < max(0, current_week - MAX_YLOCKER_HISTORY_WEEKS) or native_week > current_week:
+        return "missing", None
+    cycle_start, cycle_end = _cycle_bounds(start_time, native_week)
+    if cycle_end > now:
+        return "missing", None
+    coverage_start = _coverage_start(state, observed_at)
+    if coverage_start is None or coverage_start > cycle_start.timestamp():
         return "unavailable", None
+    cur.execute(
+        """
+        SELECT block_number, block_time, tx_hash, log_index, depositor_address,
+               reward_shares_raw, pps_raw, reward_assets_raw
+        FROM ylocker_reward_events
+        WHERE product = %s AND is_official = TRUE AND native_week = %s
+        ORDER BY block_time DESC, log_index DESC
+        """,
+        (product, native_week),
+    )
+    rows = list(cur.fetchall())
     return "finalized", {
-        "reward_token": response["scope"]["reward_token"],
+        "reward_token": YLOCKER_REWARD_TOKEN,
         "freshness": product_freshness,
-        "cycle": cycle,
+        "cycle": _format_finalized_cycle(
+            product=product,
+            native_week=native_week,
+            cycle_start=cycle_start,
+            cycle_end=cycle_end,
+            history_complete=True,
+            rows=rows,
+            include_events=True,
+        ),
     }
+
+
+def ylocker_reward_cycle_response(*, product: str, native_week: int) -> tuple[str, dict[str, object] | None]:
+    with connect(row_factory=dict_row) as conn, conn.cursor() as cur:
+        cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        return _build_cycle_response(
+            cur, product=product, native_week=native_week, now=datetime.now(UTC)
+        )
