@@ -23,7 +23,7 @@ async function optionalJson<T>(url: string, signal?: AbortSignal): Promise<T | n
   }
 }
 
-export async function fetchHomeData(signal?: AbortSignal) {
+async function fetchHomeData(signal?: AbortSignal) {
   const [styfi, flex, rewards] = await Promise.all([
     optionalJson<HomeStaking>(apiUrl("/styfi", { days: 30, epoch_limit: 3, include_history: false }), signal),
     optionalJson<FlexMarketsResponse>(apiUrl("/flex/markets", { status: "active" }), signal),

@@ -6,7 +6,6 @@
 .content-area .section.section-lg { margin-bottom: 32px !important; }
 .content-area .card-description, .content-area .section-note, .content-area .kpi-hint { color: var(--text-secondary); font-size: 14px; }
 .content-area .kpi-label { font-size: 12px; }
-.content-area .page-header-hero { min-height: 0; }
 .sidebar .sidebar-link { min-height: 44px; }
 .product-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; }
 .product-entry { min-width: 0; padding: 24px 0; display: flex; flex-direction: column; align-items: flex-start; }
@@ -37,11 +36,8 @@
 .detail-section p { max-width: 800px; color: var(--text-secondary); line-height: 1.6; font-size: 14px; }
 .text-link:focus-visible { outline: 2px solid #70a7ff; outline-offset: 4px; }
 .explanation { margin: 12px 0 24px; max-width: 800px; font-size: 14px; line-height: 1.6; color: var(--text-secondary); }
-.section-jumps { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 16px; }
-.section-jumps a { min-height: 44px; display: inline-flex; align-items: center; color: #70a7ff; }
 .search-field { display: block; margin-bottom: 20px; max-width: 600px; }
 .search-field input { width: 100%; }
-.research-tools { margin-top: 20px; }
 .content-area .reports-table:not(.ylocker-cycles-table) th, .content-area .reports-table:not(.ylocker-cycles-table) td { width: auto; }
 .content-area .reports-table:not(.ylocker-cycles-table) td { font-size: 14px; }
 .report-result { overflow-wrap: anywhere; }

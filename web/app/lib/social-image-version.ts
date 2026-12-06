@@ -1,1 +1,0 @@
-export const SOCIAL_IMAGE_VERSION = process.env.NEXT_PUBLIC_SOCIAL_IMAGE_VERSION || "2026-09-05-products";

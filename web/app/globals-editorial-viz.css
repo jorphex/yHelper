@@ -106,22 +106,6 @@
   animation: fade-in-up 0.3s var(--ease-out) forwards;
 }
 
-.animate-count-up {
-  animation: count-up 0.4s var(--ease-out) forwards;
-}
-
-/* Stagger animations for grids */
-.stagger-children > * {
-  opacity: 0;
-  animation: fade-in-up 0.5s var(--ease-out) forwards;
-}
-
-.stagger-children > *:nth-child(1) { animation-delay: 0ms; }
-.stagger-children > *:nth-child(2) { animation-delay: 100ms; }
-.stagger-children > *:nth-child(3) { animation-delay: 200ms; }
-.stagger-children > *:nth-child(4) { animation-delay: 300ms; }
-.stagger-children > *:nth-child(5) { animation-delay: 400ms; }
-
 /* --------------------------------------------------------------------------
    21. Skeleton Loading States
    -------------------------------------------------------------------------- */
@@ -140,25 +124,6 @@
 @keyframes skeleton-shimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
-}
-
-.skeleton-text {
-  height: 1em;
-  margin-bottom: 0.5em;
-}
-
-.skeleton-text:last-child {
-  width: 80%;
-}
-
-.skeleton-card {
-  height: 120px;
-  border-radius: var(--radius-lg);
-}
-
-.skeleton-table-row {
-  height: 48px;
-  margin-bottom: 2px;
 }
 
 /* --------------------------------------------------------------------------

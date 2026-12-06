@@ -12,7 +12,7 @@ export type VaultHistoryPoint = {
   tvl_usd: number | null;
 };
 
-export type VaultHistory = {
+type VaultHistory = {
   vault: { chain_id: number; vault_address: string; symbol: string | null; name: string | null; token_symbol: string | null; est_apy: number | null };
   points: VaultHistoryPoint[];
   pps_asset_symbol?: string | null;

@@ -11,7 +11,7 @@ import { MarketModeNav } from "../components/market-mode-nav";
 import { ScatterPlot } from "../components/visuals/charts";
 import { ShareMeter } from "../components/visuals/panels";
 import { CHANGE_WINDOWS, changesOptions } from "../hooks/use-changes-data";
-import { formatPct, formatPercentagePoints, formatUsd, yearnVaultUrl } from "../lib/format";
+import { formatPct, formatPercentagePoints, formatRelativeAge, formatUsd, yearnVaultUrl } from "../lib/format";
 import { marketScope, UNIVERSE_VALUES, universeLabel } from "../lib/universe";
 import { queryChoice, replaceQuery } from "../lib/url";
 import { MoverTable } from "./components";
@@ -22,13 +22,7 @@ function comparisonLabel(window: "24h" | "7d" | "30d"): string {
   return "7 days vs preceding 7 days";
 }
 
-function ageLabel(seconds: number | null | undefined): string | null {
-  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return null;
-  if (seconds < 60) return "less than a minute ago";
-  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))}m ago`;
-  if (seconds < 86_400) return `${Math.max(1, Math.round(seconds / 3600))}h ago`;
-  return `${Math.max(1, Math.round(seconds / 86_400))}d ago`;
-}
+const ageLabel = (seconds: number | null | undefined) => formatRelativeAge(seconds, "ago");
 
 export function ChangesView() {
   const pathname = usePathname();

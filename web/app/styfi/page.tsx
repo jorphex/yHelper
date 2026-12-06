@@ -2,8 +2,8 @@
 
 import { StakingSourceNote } from "../components/source-notes";
 
-import { Suspense, useMemo } from "react";
-import { explorerAddressUrl, explorerTxUrl, formatPct, formatUtcDateTime } from "../lib/format";
+import { useMemo } from "react";
+import { explorerAddressUrl, explorerTxUrl, formatPct, formatUtcDateTime, shortHex } from "../lib/format";
 import { ShareMeter, TrendStrips } from "../components/visuals/panels";
 import { TableWrap } from "../components/table-wrap";
 import { KpiGridSkeleton, TableSkeleton } from "../components/skeleton";
@@ -11,14 +11,28 @@ import { DataLoadError } from "../components/error-state";
 import { useStYfiData } from "../hooks/use-styfi-data";
 import { stakingAprBounds } from "../lib/staking-apr";
 
+const COMPACT_FORMATTERS = new Map<number, Intl.NumberFormat>();
+const NUMBER_FORMATTERS = new Map<number, Intl.NumberFormat>();
+const UTC_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", day: "2-digit", timeZone: "UTC" });
+
 function formatTokenCompact(value: number | null | undefined, symbol: string, digits = 1): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "n/a";
-  return `${new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: digits }).format(value)} ${symbol}`;
+  let fmt = COMPACT_FORMATTERS.get(digits);
+  if (!fmt) {
+    fmt = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: digits });
+    COMPACT_FORMATTERS.set(digits, fmt);
+  }
+  return `${fmt.format(value)} ${symbol}`;
 }
 
 function formatToken(value: number | null | undefined, symbol: string, digits = 2): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "n/a";
-  return `${new Intl.NumberFormat("en-US", { maximumFractionDigits: digits }).format(value)} ${symbol}`;
+  let fmt = NUMBER_FORMATTERS.get(digits);
+  if (!fmt) {
+    fmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: digits });
+    NUMBER_FORMATTERS.set(digits, fmt);
+  }
+  return `${fmt.format(value)} ${symbol}`;
 }
 
 function formatSignedToken(value: number | null | undefined, symbol: string, digits = 2): string {
@@ -31,7 +45,7 @@ function formatUtcDate(value: string | null | undefined): string {
   if (!value) return "n/a";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "n/a";
-  return new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", day: "2-digit", timeZone: "UTC" }).format(date);
+  return UTC_DATE_FORMATTER.format(date);
 }
 
 function formatRollingSpan(start: string | null | undefined, end: string | null | undefined): string {
@@ -41,11 +55,6 @@ function formatRollingSpan(start: string | null | undefined, end: string | null 
   const diffHours = diffMs / (1000 * 60 * 60);
   if (diffHours < 24) return `${diffHours.toFixed(1)}h`;
   return `${(diffHours / 24).toFixed(1)}d`;
-}
-
-function shortHex(value: string | null | undefined, left = 6, right = 4): string {
-  if (!value || value.length <= left + right + 2) return value ?? "n/a";
-  return `${value.slice(0, left + 2)}…${value.slice(-right)}`;
 }
 
 function addThousandsSeparators(rawDigits: string): string {
@@ -72,7 +81,7 @@ function formatRawAmount(raw: string | null | undefined, decimals: number | null
   return symbol ? `${value} ${symbol}` : value;
 }
 
-function StYfiPageContent() {
+export default function StYfiPage() {
   const { data, isLoading, error, refetch } = useStYfiData({ days: 122, epochLimit: 12 });
 
   const rewardSymbol = data?.reward_token?.symbol?.trim() || "yvUSDC-1";
@@ -185,9 +194,7 @@ function StYfiPageContent() {
       <section className="section section-lg">
         {isLoading ? (
           <div className="kpi-grid staking-summary">
-            {Array(3).fill(null).map((_, i) => (
-              <KpiGridSkeleton key={i} count={1} />
-            ))}
+            <KpiGridSkeleton count={3} />
           </div>
         ) : (
           <div className="kpi-grid staking-summary">
@@ -383,17 +390,5 @@ function StYfiPageContent() {
         </TableWrap>
       </div></section>
     </div>
-  );
-}
-
-export default function StYfiPage() {
-  return (
-    <Suspense fallback={
-      <div className="card card-padded-lg">
-        <KpiGridSkeleton count={2} />
-      </div>
-    }>
-      <StYfiPageContent />
-    </Suspense>
   );
 }

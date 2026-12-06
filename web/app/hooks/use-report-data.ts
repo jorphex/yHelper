@@ -6,7 +6,7 @@ import { fetchJson } from "../lib/fetch-json";
 
 const REPORT_REFRESH_MS = 60_000;
 
-export type ReportResponse = {
+type ReportResponse = {
   trailing_24h?: {
     report_count?: number | null;
     vault_count?: number | null;

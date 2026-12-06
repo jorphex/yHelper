@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { StakingSourceNote } from "./components/source-notes";
 import { useHomeData } from "./hooks/use-home-data";
-import { formatUsd, formatUtcDateTime } from "./lib/format";
+import { formatUsd, formatUtcDateTime, formatUtcMonthDay } from "./lib/format";
 import { stakingAprRange } from "./lib/staking-apr";
 
 const rewardAmount = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -23,7 +23,7 @@ export default function HomePage() {
     .sort((a, b) => a.week_end.localeCompare(b.week_end));
   const latestWeek = completedWeeks.at(-1);
   const maxWeeklyReward = Math.max(1, ...completedWeeks.map(week => week.total_crvusd_at_deposit));
-  const date = (value: string) => new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  const date = formatUtcMonthDay;
 
   return (
     <div className="home-page">

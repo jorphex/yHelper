@@ -1,11 +1,11 @@
-export type SortDirection = "asc" | "desc";
+type SortDirection = "asc" | "desc";
 
 export type SortState<K extends string> = {
   key: K;
   direction: SortDirection;
 };
 
-export type SortableValue = string | number | boolean | null | undefined;
+type SortableValue = string | number | boolean | null | undefined;
 
 const collator = new Intl.Collator("en-US", { numeric: true, sensitivity: "base" });
 

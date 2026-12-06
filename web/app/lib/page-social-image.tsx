@@ -1,5 +1,4 @@
 import { ImageResponse } from "next/og";
-import { flexCopy } from "../flex/copy";
 import { internalApiUrl } from "./api";
 import { SocialImageFrame, socialImageAssets, socialImageFonts, socialImageSize } from "./social-image-frame";
 
@@ -69,11 +68,20 @@ export async function renderPageSocialImage(surface: PageSocialSurface) {
           <div style={{ display: "flex", maxWidth: hasFlexSignal ? 610 : 900, marginTop: 22, fontSize: hasFlexSignal ? 58 : 68, fontWeight: 700, letterSpacing: "-.045em", lineHeight: 1.02 }}>{copy.promise}</div>
         </div>
         {hasFlexSignal ? <div style={{ display: "flex", flexDirection: "column", width: 398, justifyContent: "center", padding: "34px 0 34px 42px", borderLeft: "1px solid rgba(255,255,255,.10)" }}>
-          <div style={{ display: "flex", color: "#9b958c", fontSize: 22, letterSpacing: ".09em", lineHeight: 1.25, textTransform: "uppercase" }}>{flexCopy.social.activeDeposits}</div>
+          <div style={{ display: "flex", color: "#9b958c", fontSize: 22, letterSpacing: ".09em", lineHeight: 1.25, textTransform: "uppercase" }}>Active market deposits</div>
           <div style={{ display: "flex", marginTop: 18, fontSize: 58, fontWeight: 700, letterSpacing: "-.04em", lineHeight: 1 }}>{compactUsd(deposits)}</div>
         </div> : null}
       </div>
     </SocialImageFrame>,
     { ...socialImageSize, fonts: socialImageFonts(assets) },
   );
+}
+
+export async function overviewSocialImageResponse() {
+  const response = await renderPageSocialImage("overview");
+  response.headers.set("content-type", "image/png");
+  response.headers.set("cache-control", "public, max-age=300, stale-while-revalidate=86400");
+  response.headers.set("x-image-width", String(socialImageSize.width));
+  response.headers.set("x-image-height", String(socialImageSize.height));
+  return response;
 }

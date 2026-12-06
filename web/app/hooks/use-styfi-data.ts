@@ -132,7 +132,7 @@ interface UseStYfiDataParams {
   epochLimit?: number;
 }
 
-export async function fetchStYfiData(params: UseStYfiDataParams, signal?: AbortSignal): Promise<StYfiResponse> {
+async function fetchStYfiData(params: UseStYfiDataParams, signal?: AbortSignal): Promise<StYfiResponse> {
   const searchParams = new URLSearchParams();
   if (params.days) searchParams.set("days", String(params.days));
   if (params.epochLimit) searchParams.set("epoch_limit", String(params.epochLimit));

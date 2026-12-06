@@ -1,5 +1,5 @@
-import { shortVaultLabel, yearnVaultUrl } from "../lib/format";
 import Link from "next/link";
+import { shortVaultLabel } from "../lib/format";
 import { vaultDetailUrl } from "../lib/vault-navigation";
 
 export function VaultLink({
@@ -11,22 +11,17 @@ export function VaultLink({
   chainId: number;
   vaultAddress: string;
   symbol: string | null | undefined;
-  returnTo?: string;
+  returnTo: string;
 }) {
-  if (returnTo) {
-    return <Link href={vaultDetailUrl(chainId, vaultAddress, returnTo)} className="vault-link" title={vaultAddress}
-      aria-label={`View ${shortVaultLabel(symbol, vaultAddress)} performance`}>{shortVaultLabel(symbol, vaultAddress)}</Link>;
-  }
+  const label = shortVaultLabel(symbol, vaultAddress);
   return (
-    <a
-      href={yearnVaultUrl(chainId, vaultAddress)}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="vault-link external-link-inline"
+    <Link
+      href={vaultDetailUrl(chainId, vaultAddress, returnTo)}
+      className="vault-link"
       title={vaultAddress}
-      aria-label={`Open ${shortVaultLabel(symbol, vaultAddress)} on Yearn`}
+      aria-label={`View ${label} performance`}
     >
-      {shortVaultLabel(symbol, vaultAddress)}
-    </a>
+      {label}
+    </Link>
   );
 }

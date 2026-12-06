@@ -36,10 +36,7 @@ export function compactChainLabel(chainId: number | null | undefined, compact = 
   return chainLabel(chainId);
 }
 
-export function formatPct(value: number | null | undefined, digits = 2, isLoading = false): string {
-  if (isLoading) {
-    return "Loading…";
-  }
+export function formatPct(value: number | null | undefined, digits = 2): string {
   if (value === null || value === undefined) {
     return "n/a";
   }
@@ -91,6 +88,11 @@ export function formatUtcDay(timestamp: number): string {
   return UTC_DAY_FORMATTER.format(timestamp * 1000);
 }
 
+export function formatUtcMonthDay(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "n/a" : UTC_DAY_FORMATTER.format(date);
+}
+
 const UTC_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
   month: "short",
@@ -102,10 +104,7 @@ const UTC_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
-export function formatUtcDateTime(value: Date | number | string | null | undefined, isLoading = false): string {
-  if (isLoading) {
-    return "Loading…";
-  }
+export function formatUtcDateTime(value: Date | number | string | null | undefined): string {
   if (value === null || value === undefined) {
     return "n/a";
   }
@@ -114,6 +113,27 @@ export function formatUtcDateTime(value: Date | number | string | null | undefin
     return "n/a";
   }
   return `${UTC_DATE_TIME_FORMATTER.format(date)} UTC`;
+}
+
+export function vaultCountLabel(count: number): string {
+  return `${count} ${count === 1 ? "vault" : "vaults"}`;
+}
+
+export function formatRelativeAge(
+  seconds: number | null | undefined,
+  suffix: "ago" | "old",
+): string | null {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return null;
+  if (suffix === "ago" && seconds < 60) return "less than a minute ago";
+  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))}m ${suffix}`;
+  if (seconds < 86_400) return `${Math.max(1, Math.round(seconds / 3600))}h ${suffix}`;
+  return `${Math.max(1, Math.round(seconds / 86_400))}d ${suffix}`;
+}
+
+export function shortHex(value: string | null | undefined, left = 6, right = 4): string {
+  if (!value) return "n/a";
+  if (value.length <= left + right + 2) return value;
+  return `${value.slice(0, left + 2)}…${value.slice(-right)}`;
 }
 
 export function shortVaultLabel(symbol: string | null | undefined, address: string): string {

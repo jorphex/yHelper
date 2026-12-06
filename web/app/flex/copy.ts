@@ -1,14 +1,4 @@
 export const flexCopy = {
-  nav: {
-    label: "Flex",
-  },
-  metadata: {
-    title: "Flex Markets | yHelper",
-    description: "A clear view of Flex lending markets on Ethereum.",
-  },
-  social: {
-    activeDeposits: "Active market deposits",
-  },
   hero: {
     title: "Flex",
     accent: "Lending markets",

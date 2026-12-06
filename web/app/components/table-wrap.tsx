@@ -1,15 +1,13 @@
 "use client";
 
-import { useRef, useEffect, useState, type CSSProperties } from "react";
+import { useRef, useEffect, useState } from "react";
 
 export function TableWrap({
   children,
   className,
-  style,
 }: {
   children: React.ReactNode;
   className?: string;
-  style?: CSSProperties;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [hasOverflow, setHasOverflow] = useState(false);
@@ -29,12 +27,10 @@ export function TableWrap({
 
     update();
     el.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update);
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => {
       el.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
       ro.disconnect();
     };
   }, []);
@@ -50,7 +46,7 @@ export function TableWrap({
     .join(" ");
 
   return (
-    <div ref={ref} className={classes} style={style}>
+    <div ref={ref} className={classes}>
       {children}
     </div>
   );

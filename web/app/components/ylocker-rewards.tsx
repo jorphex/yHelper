@@ -33,15 +33,16 @@ function formatShares(value: number): string {
   return `${number.format(value)} yvcrvUSD-2`;
 }
 
+const utcDate = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
 function formatDate(value: string): string {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("en", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(date);
+  return Number.isNaN(date.getTime()) ? value : utcDate.format(date);
 }
 
 function formatFreshness(value: string): string {

@@ -2,14 +2,10 @@
 
 import { KpiGridSkeleton, TableSkeleton } from "../components/skeleton";
 import { TableWrap } from "../components/table-wrap";
-import { chainLabel, formatPct, formatUsd } from "../lib/format";
+import { chainLabel, formatPct, formatUsd, vaultCountLabel } from "../lib/format";
 import { marketLabel, type MarketKind } from "../lib/universe";
 import { TvlTreemap } from "./components";
 import type { BreakdownRow } from "../hooks/use-composition-data";
-
-function vaultCountLabel(count: number): string {
-  return `${count} ${count === 1 ? "vault" : "vaults"}`;
-}
 
 export function OverviewTab({
   isLoading,

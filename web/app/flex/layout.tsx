@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { pageSocialMetadata } from "../lib/page-social-metadata";
-import { flexCopy } from "./copy";
 
 export const metadata: Metadata = {
-  title: flexCopy.metadata.title,
-  description: flexCopy.metadata.description,
+  title: "Flex Markets",
+  description: "A clear view of Flex lending markets on Ethereum.",
   ...pageSocialMetadata("flex"),
 };
 

@@ -16,7 +16,7 @@ import { TableWrap } from "../components/table-wrap";
 import { VaultLink } from "../components/vault-link";
 import { compositionOptions } from "../hooks/use-composition-data";
 import { discoverOptions } from "../hooks/use-discover-data";
-import { chainLabel, deltaArrow, formatPct, formatPercentagePoints, formatUsd } from "../lib/format";
+import { chainLabel, deltaArrow, formatPct, formatPercentagePoints, formatUsd, vaultCountLabel } from "../lib/format";
 import {
   marketLabel,
   marketScope,
@@ -34,10 +34,6 @@ const SORT_COLUMNS = [
 ] as const;
 type VaultSortKey = typeof SORT_COLUMNS[number]["key"];
 const SORT_VALUES = SORT_COLUMNS.flatMap(({ key }) => [`${key}:desc`, `${key}:asc`] as const);
-
-function vaultCountLabel(count: number): string {
-  return `${count} ${count === 1 ? "vault" : "vaults"}`;
-}
 
 export function VaultResearchView() {
   const router = useRouter();

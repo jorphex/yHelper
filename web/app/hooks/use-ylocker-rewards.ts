@@ -4,9 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { apiUrl } from "../lib/api";
 import { fetchJson } from "../lib/fetch-json";
 
-export type YlockerProduct = "ycrv" | "yyb";
+type YlockerProduct = "ycrv" | "yyb";
 
-export type YlockerRewardEvent = {
+type YlockerRewardEvent = {
   block_number: number;
   block_time: string;
   tx_hash: string;
@@ -69,7 +69,7 @@ export type YlockerRewardsResponse = {
   reporting_weeks: YlockerReportingWeek[];
 };
 
-export async function fetchYlockerRewards(signal?: AbortSignal): Promise<YlockerRewardsResponse> {
+async function fetchYlockerRewards(signal?: AbortSignal): Promise<YlockerRewardsResponse> {
   return fetchJson<YlockerRewardsResponse>(apiUrl("/ylockers/rewards", {
     product: "all",
     limit: 12,

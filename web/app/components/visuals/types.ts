@@ -22,7 +22,4 @@ export type TrendStripDatum = {
   label: string;
   points: Array<number | null | undefined>;
   note?: string;
-  startLabel?: string;
-  endLabel?: string;
-  deltaLabel?: string;
 };

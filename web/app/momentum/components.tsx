@@ -5,19 +5,14 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { TableWrap } from "../components/table-wrap";
 import { VaultLink } from "../components/vault-link";
-import { chainLabel, compactChainLabel, deltaArrow, formatPct, formatPercentagePoints, formatUsd } from "../lib/format";
+import { chainLabel, compactChainLabel, deltaArrow, formatPct, formatPercentagePoints, formatRelativeAge, formatUsd } from "../lib/format";
 import { sortIndicator, sortRows, toggleSort, type SortState } from "../lib/sort";
 import type { MarketKind, UniverseKind } from "../lib/universe";
 import type { ChangeRow, WindowKey } from "../hooks/use-changes-data";
 
 type MoverSortKey = "vault" | "chain" | "tvl" | "current" | "previous" | "delta";
 
-function compactAge(seconds: number | null): string | null {
-  if (seconds === null || !Number.isFinite(seconds)) return null;
-  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))}m old`;
-  if (seconds < 86_400) return `${Math.max(1, Math.round(seconds / 3600))}h old`;
-  return `${Math.max(1, Math.round(seconds / 86_400))}d old`;
-}
+const compactAge = (seconds: number | null) => formatRelativeAge(seconds, "old");
 
 export function MoverTable({ title, rows, universe, market, window, compact, direction }: { title: string; rows: ChangeRow[]; universe: UniverseKind; market: MarketKind; window: WindowKey; compact: boolean; direction: "strengthening" | "weakening" }) {
   const pathname = usePathname();

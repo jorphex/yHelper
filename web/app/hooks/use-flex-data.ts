@@ -5,9 +5,9 @@ import { useEffect } from "react";
 import { apiUrl } from "../lib/api";
 import { fetchJson } from "../lib/fetch-json";
 
-export type FlexStatus = "active" | "deprecated" | "unendorsed";
+type FlexStatus = "active" | "deprecated" | "unendorsed";
 
-export type FlexFreshness = {
+type FlexFreshness = {
   data_state: "ready" | "delayed" | "unavailable";
   indexed_through: string | null;
   age_seconds: number | null;
@@ -17,7 +17,7 @@ export type FlexFreshness = {
   reconciliation_checked_at: string | null;
 };
 
-export type FlexMarketMetrics = {
+type FlexMarketMetrics = {
   collateral_raw: string;
   collateral: number;
   collateral_usd: number;
@@ -91,7 +91,7 @@ export type FlexHistoryPoint = {
   collateral_price_in_borrow_token: number;
 };
 
-export type FlexMarketPeg = {
+type FlexMarketPeg = {
   asset_symbol: string;
   usdc_per_token: number;
   pool_address: string;
@@ -121,7 +121,7 @@ export type FlexMarketDetailResponse = {
   };
 };
 
-export type FlexHistoryResponse = {
+type FlexHistoryResponse = {
   market_address: string;
   freshness: FlexFreshness;
   coverage: {
@@ -135,7 +135,7 @@ export type FlexHistoryResponse = {
   points: FlexHistoryPoint[];
 };
 
-export type FlexRedemptionPriorityPoint = {
+type FlexRedemptionPriorityPoint = {
   annual_interest_rate_raw: string;
   annual_interest_rate: number;
   redeemable_before_raw: string;
@@ -166,7 +166,7 @@ export type FlexRedemptionPriorityResponse = {
   };
 };
 
-export type FlexTroveHealthResponse = {
+type FlexTroveHealthResponse = {
   scope: { chain_id: 1; network: "ethereum"; source: "flex_ui_api" };
   market_address: string;
   collateral_token: { address: string; symbol: string; decimals: number };
@@ -190,7 +190,7 @@ export type FlexTroveHealthResponse = {
   freshness: FlexRedemptionPriorityResponse["freshness"];
 };
 
-export type FlexActivityRow = {
+type FlexActivityRow = {
   chain_id: 1;
   market_address: string;
   market_label: string;

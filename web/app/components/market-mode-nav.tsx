@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 
-export type MarketMode = "changes" | "vaults" | "structure";
+type MarketMode = "changes" | "vaults" | "structure";
 
 const modes: Array<{ id: MarketMode; label: string }> = [
   { id: "vaults", label: "Find a vault" },

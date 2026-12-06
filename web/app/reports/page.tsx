@@ -16,6 +16,7 @@ import {
   explorerAddressUrl,
   explorerTxUrl,
   formatUtcDateTime,
+  shortHex,
   yearnVaultUrl,
 } from "../lib/format";
 import { queryInt, queryString, replaceQuery } from "../lib/url";
@@ -65,22 +66,21 @@ function amountWithUnit(
   return unit?.trim() && amount !== "n/a" ? `${amount} ${unit.trim()}` : amount;
 }
 
-function shortAddress(value: string | null | undefined): string {
-  if (!value) return "n/a";
-  return `${value.slice(0, 8)}…${value.slice(-5)}`;
-}
+const COMPACT_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZone: "UTC",
+});
+
+const shortAddress = (value: string | null | undefined) => shortHex(value, 6, 5);
 
 function compactTimestamp(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("en", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "UTC",
-  }).format(date).replace(",", " ·") + " UTC";
+  return COMPACT_TIMESTAMP_FORMATTER.format(date).replace(",", " ·") + " UTC";
 }
 
 function reportNet(gain: string | null | undefined, loss: string | null | undefined): bigint | null {
@@ -89,6 +89,44 @@ function reportNet(gain: string | null | undefined, loss: string | null | undefi
   } catch {
     return null;
   }
+}
+
+function VaultSearchForm({
+  vaultAddress,
+  vaultOptions,
+  catalogLoading,
+  onApply,
+}: {
+  vaultAddress: string;
+  vaultOptions: Array<{ chain_id: number; vault_address: string; symbol?: string | null }>;
+  catalogLoading: boolean;
+  onApply: (updates: Record<string, string | number | null | undefined>) => void;
+}) {
+  const [searchError, setSearchError] = useState("");
+  const [vaultDraft, setVaultDraft] = useState(vaultAddress);
+  useEffect(() => setVaultDraft(vaultAddress), [vaultAddress]);
+
+  const applyVaultSearch = () => {
+    const draft = vaultDraft.trim();
+    if (!draft) { setSearchError(""); onApply({ vault_address: null }); return; }
+    if (/^0x[a-fA-F0-9]{40}$/.test(draft)) { setSearchError(""); onApply({ vault_address: draft.toLowerCase() }); return; }
+    const symbol = draft.toLowerCase();
+    const matches = vaultOptions.filter(row => row.symbol?.toLowerCase() === symbol);
+    if (matches.length === 1) {
+      setSearchError("");
+      setVaultDraft(matches[0].vault_address);
+      onApply({ vault_address: matches[0].vault_address, chain_id: matches[0].chain_id });
+    } else setSearchError(catalogLoading ? "Vault names are loading. You can also enter a full address." : "Select a vault from the list or enter its full address.");
+  };
+
+  return (
+    <form onSubmit={(event) => { event.preventDefault(); applyVaultSearch(); }} className="report-search">
+      <label htmlFor="report-vault-search" className="filter-label">Find a vault by name or address</label>
+      <div className="report-search-controls"><input id="report-vault-search" type="search" className="filter-control" value={vaultDraft} list="report-vault-options" placeholder="Try yvUSD or 0x…" aria-describedby={searchError ? "report-search-error" : undefined} aria-invalid={Boolean(searchError)} onChange={(event) => { setVaultDraft(event.target.value); setSearchError(""); }} /><button className="button button-secondary" type="submit">Find</button></div>
+      <datalist id="report-vault-options">{vaultOptions.map((row) => <option key={`${row.chain_id}:${row.vault_address}`} value={row.vault_address} label={`${row.symbol || "Vault"} · ${chainLabel(row.chain_id)}`} />)}</datalist>
+      {searchError ? <p id="report-search-error" role="alert" className="explanation">{searchError}</p> : null}
+    </form>
+  );
 }
 
 function VaultReportsContent() {
@@ -110,11 +148,8 @@ function VaultReportsContent() {
     meaningfulOnly: query.meaningfulOnly,
   });
   const catalog = useQuery(discoverOptions({ universe: "raw", market: "all", minTvl: 0, minPoints: 0, sort: "tvl", dir: "desc", chain: null }));
-  const [searchError, setSearchError] = useState("");
-  const [vaultDraft, setVaultDraft] = useState(query.vaultAddress);
   const [compact, setCompact] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
-  useEffect(() => setVaultDraft(query.vaultAddress), [query.vaultAddress]);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 768px)");
     const update = () => setCompact(media.matches);
@@ -129,19 +164,10 @@ function VaultReportsContent() {
     .sort((left, right) => left.label.localeCompare(right.label)), [data?.available_chains]);
   const updateQuery = (updates: Record<string, string | number | null | undefined>) =>
     replaceQuery(pathname, searchParams, updates, router);
-  const vaultOptions = (catalog.data?.rows ?? []).filter(row => !query.chainId || row.chain_id === query.chainId);
-  const applyVaultSearch = () => {
-    const draft = vaultDraft.trim();
-    if (!draft) { setSearchError(""); updateQuery({ vault_address: null }); return; }
-    if (/^0x[a-fA-F0-9]{40}$/.test(draft)) { setSearchError(""); updateQuery({ vault_address: draft.toLowerCase() }); return; }
-    const symbol = draft.toLowerCase();
-    const matches = vaultOptions.filter(row => row.symbol?.toLowerCase() === symbol);
-    if (matches.length === 1) {
-      setSearchError("");
-      setVaultDraft(matches[0].vault_address);
-      updateQuery({ vault_address: matches[0].vault_address, chain_id: matches[0].chain_id });
-    } else setSearchError(catalog.isLoading ? "Vault names are loading. You can also enter a full address." : "Select a vault from the list or enter its full address.");
-  };
+  const vaultOptions = useMemo(
+    () => (catalog.data?.rows ?? []).filter(row => !query.chainId || row.chain_id === query.chainId),
+    [catalog.data?.rows, query.chainId],
+  );
   const recentRows = data?.recent ?? [];
   const visibleRecentRows = compact && !mobileExpanded ? recentRows.slice(0, 10) : recentRows;
 
@@ -150,12 +176,12 @@ function VaultReportsContent() {
   return (
     <>
       <section className="section section-md" aria-label="Report filters">
-        <form onSubmit={(event) => { event.preventDefault(); applyVaultSearch(); }} className="report-search">
-          <label htmlFor="report-vault-search" className="filter-label">Find a vault by name or address</label>
-          <div className="report-search-controls"><input id="report-vault-search" type="search" className="filter-control" value={vaultDraft} list="report-vault-options" placeholder="Try yvUSD or 0x…" aria-describedby={searchError ? "report-search-error" : undefined} aria-invalid={Boolean(searchError)} onChange={(event) => { setVaultDraft(event.target.value); setSearchError(""); }} /><button className="button button-secondary" type="submit">Find</button></div>
-          <datalist id="report-vault-options">{vaultOptions.map((row) => <option key={`${row.chain_id}:${row.vault_address}`} value={row.vault_address} label={`${row.symbol || "Vault"} · ${chainLabel(row.chain_id)}`} />)}</datalist>
-          {searchError ? <p id="report-search-error" role="alert" className="explanation">{searchError}</p> : null}
-        </form>
+        <VaultSearchForm
+          vaultAddress={query.vaultAddress}
+          vaultOptions={vaultOptions}
+          catalogLoading={catalog.isLoading}
+          onApply={updateQuery}
+        />
         <section className="detail-section report-filters"><h2 className="detail-title">Filter reports{query.chainId ? ` · ${chainLabel(query.chainId)}` : ""}{!query.meaningfulOnly ? " · all accounting updates" : ""}</h2><div className="detail-body"><div className="filter-grid">
         <label>
           <span className="filter-label">Chain</span>

@@ -3,14 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { flexCopy } from "../flex/copy";
 
-const researchPaths = ["/markets", "/momentum", "/explore", "/structure"];
+const researchPaths = ["/markets", "/explore", "/structure"];
 const navItems = [
   { href: "/", label: "Home" },
   { href: "/styfi", label: "stYFI" },
-  { href: "/flex", label: flexCopy.nav.label },
-  { href: "/reports", label: "Rewards & reports", paths: ["/reports", "/harvests"] },
+  { href: "/flex", label: "Flex" },
+  { href: "/reports", label: "Rewards & reports" },
   { href: "/markets", label: "Vault research", paths: researchPaths },
 ];
 const externalLinks = [{ href: "https://powerglove.yearn.fi", label: "Powerglove" }];

@@ -10,16 +10,12 @@ export function ShareMeter({
   segments,
   total,
   valueFormatter,
-  legend,
-  embedded = false,
   emptyText = "No data for this view.",
 }: {
   title: string;
   segments: MeterSegmentDatum[];
   total?: number | null | undefined;
   valueFormatter: (value: number | null | undefined) => string;
-  legend?: string;
-  embedded?: boolean;
   emptyText?: string;
 }) {
   const { ref, isInView } = useInViewOnce<HTMLElement>();
@@ -36,8 +32,8 @@ export function ShareMeter({
   const resolvedTotal =
     total !== null && total !== undefined && Number.isFinite(total) && Number(total) > 0 ? Number(total) : computedTotal;
 
-  const content = (
-    <>
+  return (
+    <section ref={ref} className={`viz-panel meter-panel ${isInView ? "is-in-view" : ""}`.trim()}>
       {title ? <h3 className="panel-title">{title}</h3> : null}
       {normalizedSegments.length === 0 || resolvedTotal <= 0 ? (
         <div className="panel-empty muted">{emptyText}</div>
@@ -72,15 +68,10 @@ export function ShareMeter({
               </li>
             ))}
           </ul>
-          {legend ? <p className="muted viz-legend">{legend}</p> : null}
         </>
       )}
-    </>
+    </section>
   );
-
-  if (embedded) return <div ref={ref} className={`meter-panel ${isInView ? "is-in-view" : ""}`.trim()}>{content}</div>;
-
-  return <section ref={ref} className={`viz-panel meter-panel ${isInView ? "is-in-view" : ""}`.trim()}>{content}</section>;
 }
 
 export function TrendStrips({
@@ -89,8 +80,6 @@ export function TrendStrips({
   valueFormatter,
   deltaFormatter,
   columns = 1,
-  embedded = false,
-  domain,
   emptyText = "No trend data for this view.",
 }: {
   title: string;
@@ -98,23 +87,11 @@ export function TrendStrips({
   valueFormatter: (value: number) => string;
   deltaFormatter: (value: number) => string;
   columns?: number;
-  embedded?: boolean;
-  domain?: readonly [number, number];
   emptyText?: string;
 }) {
   const { ref, isInView } = useInViewOnce<HTMLElement>();
   const validItems = items.filter((item) => finiteValues(item.points).length > 0);
   if (validItems.length === 0) {
-    if (embedded) {
-      return (
-        <div ref={ref} className={isInView ? "is-in-view" : undefined}>
-          <div className="trend-strip-panel">
-            {title ? <h3 className="panel-title">{title}</h3> : null}
-            <div className="panel-empty muted">{emptyText}</div>
-          </div>
-        </div>
-      );
-    }
     return (
       <section ref={ref} className={`viz-panel ${isInView ? "is-in-view" : ""}`.trim()}>
         <h3 className="panel-title">{title}</h3>
@@ -123,64 +100,57 @@ export function TrendStrips({
     );
   }
 
-  const content = (
-    <div className="trend-strip-panel">
-      {title ? <h3 className="panel-title">{title}</h3> : null}
-      <div className={`trend-strip-list trend-strip-cols-${Math.min(4, Math.max(1, columns))}`}>
-        {validItems.map((item, index) => {
-          const finite = finiteValues(item.points);
-          const latest = finite[finite.length - 1];
-          const previous = finite.length >= 2 ? finite[finite.length - 2] : finite[0];
-          const delta = latest - previous;
-          const min = domain ? domain[0] : Math.min(...finite);
-          const max = domain ? domain[1] : Math.max(...finite);
-          const width = 480;
-          const height = 38;
-          const innerW = width - 8;
-          const innerH = height - 10;
-          const zeroNorm = Math.max(0, Math.min(1, normalize(0, min, max)));
-          const zeroY = 4 + (1 - zeroNorm) * innerH;
-          const path = finite
-            .map((value, pointIndex) => {
-              const x = 4 + (finite.length > 1 ? (pointIndex / (finite.length - 1)) * innerW : innerW / 2);
-              const y = 4 + (1 - normalize(value, min, max)) * innerH;
-              return `${pointIndex === 0 ? "M" : "L"}${x.toFixed(2)},${y.toFixed(2)}`;
-            })
-            .join(" ");
-          const toneClass = delta > 0 ? "text-positive" : delta < 0 ? "text-negative" : "";
-          const strokeColor = pickTrendStroke(item.id, index);
-          return (
-            <article className="trend-strip" key={item.id} style={{ "--trend-stroke": strokeColor } as CSSProperties}>
-              <div className="trend-strip-head">
-                <p className="trend-strip-label">{item.label}</p>
-                <p className="trend-strip-value">
-                  <span className="trend-strip-latest">{valueFormatter(latest)}</span>
-                  <span className={`trend-strip-delta ${toneClass}`.trim()}>{`${item.deltaLabel ?? "Latest change"} ${deltaFormatter(delta)}`}</span>
-                </p>
-              </div>
-              <svg
-                viewBox={`0 0 ${width} ${height}`}
-                preserveAspectRatio="none"
-                role="img"
-                aria-label={`${item.label} trend`}
-              >
-                <line x1={4} x2={width - 4} y1={zeroY} y2={zeroY} className="trend-strip-zero" />
-                <path d={path} className="trend-strip-line" pathLength={1} />
-              </svg>
-              {item.startLabel || item.endLabel ? <div className="trend-strip-period muted"><span>{item.startLabel}</span><span>{item.endLabel}</span></div> : null}
-              {item.note ? <p className="trend-strip-note muted">{item.note}</p> : null}
-            </article>
-          );
-        })}
-      </div>
-    </div>
-  );
-
-  if (embedded) return <div ref={ref} className={isInView ? "is-in-view" : undefined}>{content}</div>;
-
   return (
     <section ref={ref} className={`viz-panel ${isInView ? "is-in-view" : ""}`.trim()}>
-      {content}
+      <div className="trend-strip-panel">
+        {title ? <h3 className="panel-title">{title}</h3> : null}
+        <div className={`trend-strip-list trend-strip-cols-${Math.min(4, Math.max(1, columns))}`}>
+          {validItems.map((item, index) => {
+            const finite = finiteValues(item.points);
+            const latest = finite[finite.length - 1];
+            const previous = finite.length >= 2 ? finite[finite.length - 2] : finite[0];
+            const delta = latest - previous;
+            const min = Math.min(...finite);
+            const max = Math.max(...finite);
+            const width = 480;
+            const height = 38;
+            const innerW = width - 8;
+            const innerH = height - 10;
+            const zeroNorm = Math.max(0, Math.min(1, normalize(0, min, max)));
+            const zeroY = 4 + (1 - zeroNorm) * innerH;
+            const path = finite
+              .map((value, pointIndex) => {
+                const x = 4 + (finite.length > 1 ? (pointIndex / (finite.length - 1)) * innerW : innerW / 2);
+                const y = 4 + (1 - normalize(value, min, max)) * innerH;
+                return `${pointIndex === 0 ? "M" : "L"}${x.toFixed(2)},${y.toFixed(2)}`;
+              })
+              .join(" ");
+            const toneClass = delta > 0 ? "text-positive" : delta < 0 ? "text-negative" : "";
+            const strokeColor = pickTrendStroke(item.id, index);
+            return (
+              <article className="trend-strip" key={item.id} style={{ "--trend-stroke": strokeColor } as CSSProperties}>
+                <div className="trend-strip-head">
+                  <p className="trend-strip-label">{item.label}</p>
+                  <p className="trend-strip-value">
+                    <span className="trend-strip-latest">{valueFormatter(latest)}</span>
+                    <span className={`trend-strip-delta ${toneClass}`.trim()}>{`Latest change ${deltaFormatter(delta)}`}</span>
+                  </p>
+                </div>
+                <svg
+                  viewBox={`0 0 ${width} ${height}`}
+                  preserveAspectRatio="none"
+                  role="img"
+                  aria-label={`${item.label} trend`}
+                >
+                  <line x1={4} x2={width - 4} y1={zeroY} y2={zeroY} className="trend-strip-zero" />
+                  <path d={path} className="trend-strip-line" pathLength={1} />
+                </svg>
+                {item.note ? <p className="trend-strip-note muted">{item.note}</p> : null}
+              </article>
+            );
+          })}
+        </div>
+      </div>
     </section>
   );
 }
