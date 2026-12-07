@@ -240,6 +240,25 @@ class FlexWorkerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "repeats trove"):
             _validated_trove_health_payload(payload, [_active_market()])
 
+    def test_borrow_prices_scales_erc4626_susds_by_convert_to_assets(self) -> None:
+        from unittest.mock import patch
+        from worker.flex import _borrow_prices
+
+        susds = "0xa3931d71877c0e7a3148cb7eb4463524fec27fbd"
+        # latestRoundData: roundId=1, answer=1_00000000 (1.00 USD, 8 dec), startedAt=1, updatedAt=100, answeredInRound=1
+        round_hex = "0x" + "".join(f"{w:064x}" for w in (1, 10**8, 1, 100, 1))
+        dec_hex = f"0x{8:064x}"
+        # convertToAssets(1e18) = 1.12e18
+        rate_hex = f"0x{112 * 10**16:064x}"
+
+        with (
+            patch("worker.flex._required_rpc_url", return_value="http://rpc.test"),
+            patch("worker.flex._eth_rpc_batch_to_url", return_value=[round_hex, dec_hex, rate_hex]),
+        ):
+            prices = _borrow_prices([{"borrow_token_address": susds}], block_number=100)
+
+        self.assertEqual(prices[susds], (112000000, 8))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,7 +20,10 @@ from decimal import Decimal, localcontext
 
 import httpx
 from fastapi import HTTPException
-from yhelper_shared.constants import FLEX_BORROW_USD_FEEDS as FEEDS
+from yhelper_shared.constants import (
+    FLEX_BORROW_USD_FEEDS as FEEDS,
+    FLEX_ERC4626_BORROW_TOKENS as ERC4626_BORROW_TOKENS,
+)
 from yhelper_shared.transport import fetch
 
 from app.archive_cache import HistoricalCache
@@ -331,7 +334,8 @@ class Archive:
         return low
 
     def price(self, market, block, collateral=False):
-        feed = FEEDS.get(market["borrow_token_address"].lower())
+        borrow_token = market["borrow_token_address"].lower()
+        feed = FEEDS.get(borrow_token)
         if not feed:
             raise CoverageError("Borrow asset has no supported USD feed.")
         words = self.at(feed, block, "round")
@@ -347,6 +351,11 @@ class Archive:
         ):
             raise CoverageError("Historical USD price is unavailable.")
         usd = Decimal(words[1]) / 10**decimals
+        if borrow_token in ERC4626_BORROW_TOKENS:
+            rate = self.uint(borrow_token, block, "assets", f"{WAD:064x}")
+            if rate <= 0:
+                raise CoverageError("Historical borrow share rate is unavailable.")
+            usd *= Decimal(rate) / WAD
         if collateral:
             oracle = self.uint(
                 market["price_oracle_address"], block, "oracle", "0" * 64
@@ -925,10 +934,13 @@ def _build_performance(archive, address, days):
 
     def price(market, block, collateral=False):
         calls.append(("eth_getBlockByNumber", [hex(block), False]))
-        feed = FEEDS.get(market["borrow_token_address"].lower())
+        borrow_token = market["borrow_token_address"].lower()
+        feed = FEEDS.get(borrow_token)
         if feed:
             call(feed, block, "round")
             call(feed, block, "decimals")
+        if borrow_token in ERC4626_BORROW_TOKENS:
+            call(borrow_token, block, "assets", f"{WAD:064x}")
         if collateral:
             call(market["price_oracle_address"], block, "oracle", "0" * 64)
 

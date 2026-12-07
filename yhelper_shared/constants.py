@@ -65,4 +65,9 @@ FLEX_USDC_USD_FEED = "0x8fffffd4afb6115b954bd326cbe7b4ba576818f6"
 FLEX_BORROW_USD_FEEDS = {
     "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": FLEX_USDC_USD_FEED,
     "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2": "0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419",
+    "0xa3931d71877c0e7a3148cb7eb4463524fec27fbd": "0xff30586cd0f29ed462364c7e81375fc0c71219b1",  # sUSDS -> USDS/USD
 }
+# ERC-4626 borrow tokens whose USD price is convertToAssets(1e18) * underlying Chainlink feed.
+FLEX_ERC4626_BORROW_TOKENS = frozenset({
+    "0xa3931d71877c0e7a3148cb7eb4463524fec27fbd",  # sUSDS
+})

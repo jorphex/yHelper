@@ -16,6 +16,7 @@ from .config import (
     FLEX_BLOCK_SPAN,
     FLEX_BORROW_USD_FEEDS,
     FLEX_CHAIN_ID,
+    FLEX_ERC4626_BORROW_TOKENS,
     FLEX_FACTORIES,
     FLEX_IMPLEMENTATIONS,
     FLEX_MAX_SNAPSHOT_HOURS_PER_RUN,
@@ -771,11 +772,25 @@ def _borrow_prices(markets: list[dict[str, object]], block_number: int) -> dict[
     if unsupported:
         raise ValueError(f"No USD feed configured for borrow assets: {unsupported}")
     rpc_url = _required_rpc_url(FLEX_CHAIN_ID)
+    erc4626_tokens = [token for token in tokens if token in FLEX_ERC4626_BORROW_TOKENS]
     calls = [
         ("eth_call", [{"to": FLEX_BORROW_USD_FEEDS[token], "data": _call_data(signature)}, hex(block_number)])
         for token in tokens for signature in ("latestRoundData()", "decimals()")
     ]
+    convert_data = _call_data("convertToAssets(uint256)") + _eth_encode_uint256(WAD)
+    for token in erc4626_tokens:
+        calls.append(("eth_call", [{"to": token, "data": convert_data}, hex(block_number)]))
     results = _eth_rpc_batch_to_url(rpc_url, calls)
+    rate_by_token: dict[str, int] = {}
+    offset = 2 * len(tokens)
+    for idx, token in enumerate(erc4626_tokens):
+        raw_rate = results[offset + idx]
+        if not isinstance(raw_rate, str):
+            raise TypeError(f"Missing ERC-4626 rate result for {token}")
+        rate_wad = _eth_decode_uint256(raw_rate)
+        if rate_wad <= 0:
+            raise ValueError(f"Invalid ERC-4626 rate for {token}: {rate_wad}")
+        rate_by_token[token] = rate_wad
     prices = {}
     for index, token in enumerate(tokens):
         round_data, decimals_data = results[2 * index:2 * index + 2]
@@ -792,6 +807,10 @@ def _borrow_prices(markets: list[dict[str, object]], block_number: int) -> dict[
         decimals = _eth_decode_uint256(decimals_data)
         if decimals > 18:
             raise ValueError(f"Unsupported USD oracle precision for {token}: {decimals}")
+        if token in rate_by_token:
+            answer = answer * rate_by_token[token] // WAD
+            if answer <= 0:
+                raise ValueError(f"Invalid scaled USD price for {token}")
         prices[token] = (answer, decimals)
     return prices
 
@@ -932,7 +951,21 @@ def _sync_snapshots(
     finalized_at: datetime,
     max_hours: int,
 ) -> int:
-    hours, existing_by_hour = _missing_hours(conn, markets, finalized_at, max_hours)
+    supported_markets = [
+        market
+        for market in markets
+        if str(market.get("borrow_token_address") or "").lower() in FLEX_BORROW_USD_FEEDS
+    ]
+    skipped = [
+        f"{market.get('market_address')} ({market.get('borrow_token_address')})"
+        for market in markets
+        if str(market.get("borrow_token_address") or "").lower() not in FLEX_BORROW_USD_FEEDS
+    ]
+    if skipped:
+        LOGGER.warning("Skipping Flex snapshot sync for markets without USD feeds: %s", ", ".join(skipped))
+    if not supported_markets:
+        return 0
+    hours, existing_by_hour = _missing_hours(conn, supported_markets, finalized_at, max_hours)
     previous: dict[str, object] | None = None
     inserted = 0
     for hour in hours:
@@ -942,7 +975,7 @@ def _sync_snapshots(
         existing = existing_by_hour.get(hour, set())
         eligible = [
             market
-            for market in markets
+            for market in supported_markets
             if market["deployment_time"] <= hour
             and int(market["deployment_block"]) <= block_number
             and str(market["market_address"]) not in existing
