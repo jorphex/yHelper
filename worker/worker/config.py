@@ -317,6 +317,10 @@ CREATE TABLE IF NOT EXISTS ingestion_runs (
     records INTEGER NOT NULL DEFAULT 0,
     error_summary TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_ingestion_runs_job_id
+    ON ingestion_runs(job_name, id DESC);
+CREATE INDEX IF NOT EXISTS idx_ingestion_runs_job_status_ended
+    ON ingestion_runs(job_name, status, ended_at DESC);
 
 CREATE TABLE IF NOT EXISTS pps_timeseries (
     chain_id INTEGER NOT NULL,
@@ -328,6 +332,7 @@ CREATE TABLE IF NOT EXISTS pps_timeseries (
 );
 
 CREATE INDEX IF NOT EXISTS idx_pps_chain_ts ON pps_timeseries(chain_id, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_pps_ts ON pps_timeseries(ts);
 
 CREATE TABLE IF NOT EXISTS vault_metrics_latest (
     chain_id INTEGER NOT NULL,
@@ -449,6 +454,9 @@ CREATE INDEX IF NOT EXISTS idx_product_interactions_time
     ON product_interactions(block_time DESC, chain_id, product_type);
 CREATE INDEX IF NOT EXISTS idx_product_interactions_user
     ON product_interactions(user_account, block_time DESC);
+CREATE INDEX IF NOT EXISTS idx_product_interactions_pending_amount
+    ON product_interactions(chain_id, block_time DESC)
+    WHERE amount_raw IS NULL AND amount_symbol IS NULL;
 
 CREATE TABLE IF NOT EXISTS vault_harvest_sync_state (
     chain_id INTEGER PRIMARY KEY,

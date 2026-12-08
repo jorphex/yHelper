@@ -153,7 +153,7 @@ class Upstream(BaseHTTPRequestHandler):
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if "query" in request:
+        if isinstance(request, dict) and "query" in request:
             variables = request["variables"]
 
             def points(address, humanized=False):
@@ -179,53 +179,57 @@ class Upstream(BaseHTTPRequestHandler):
                 "tvl": [{"time": p["time"], "value": 400} for p in points(address, True)],
                 "parentPps": points(UNLOCKED, True) if variables.get("includeParent") else None,
             }})
-        method, params = request["method"], request["params"]
-        if method == "eth_chainId":
-            result = "0x1"
-        elif method == "eth_getBlockByNumber":
-            result = {"number": "0x64", "timestamp": hex(NOW), "hash": "0x" + "a" * 64}
-        else:
-            assert method == "eth_call" and params[1] in ("0x64", "latest")
-            call = params[0]
-            signature = SIGNATURES[call["data"][2:10]]
-            if signature == "symbol()":
-                result = "0x" + f"{32:064x}{8:064x}" + b"yvUSDC-1".hex().ljust(64, "0")
-                return self.send({"jsonrpc": "2.0", "id": request["id"], "result": result})
-            arg = call["data"][10:]
-            boost = BOOST[2:] in arg.lower()
-            values = {
-                "epoch()": [18],
-                "last_epoch()": [17 if MODE == "unfinalized" else 18],
-                "token()": [int(REWARD, 16)],
-                "decimals()": [6 if call["to"].lower() == USDC else 18],
-                "asset()": [int(USDC, 16)],
-                "convertToAssets(uint256)": [10**6],
-                "total_weight_cursor()": [1, 0],
-                "total_weight_entries(uint256)": [17, 100 * WAD],
-                "components(address)": [1, 18, 6 if boost else 4, 1],
-                "rewards(address,uint256)": [BASE * 3 // 2 if boost else BASE],
-                "packed_total_weights(uint256)": [
-                    (600 * WAD // 10**10) << (50 * (17 % 5))
-                ],
-                "num_proposals(uint256)": [0 if MODE == "no_proposals" else 6],
-                "num_votes(uint256,address)": [6],
-                "weight(uint256,address)": [60 * WAD],
-                "balanceOf(address)": [10 * WAD],
-                "totalSupply()": [10 * WAD],
-                "totalAssets()": [10 * WAD],
-                "genesis()": [TODAY - 18 * EPOCH],
-                "epoch_rewards(uint256)": [BASE * 9 // 2],
-            }[signature]
-            if MODE == "missing_boost" and boost:
-                return self.send(
-                    {
+
+        def handle_rpc(item):
+            method, params = item["method"], item["params"]
+            if method == "eth_chainId":
+                result = "0x1"
+            elif method == "eth_getBlockByNumber":
+                result = {"number": "0x64", "timestamp": hex(NOW), "hash": "0x" + "a" * 64}
+            else:
+                assert method == "eth_call" and params[1] in ("0x64", "latest")
+                call = params[0]
+                signature = SIGNATURES[call["data"][2:10]]
+                if signature == "symbol()":
+                    result = "0x" + f"{32:064x}{8:064x}" + b"yvUSDC-1".hex().ljust(64, "0")
+                    return {"jsonrpc": "2.0", "id": item["id"], "result": result}
+                arg = call["data"][10:]
+                boost = BOOST[2:] in arg.lower()
+                values = {
+                    "epoch()": [18],
+                    "last_epoch()": [17 if MODE == "unfinalized" else 18],
+                    "token()": [int(REWARD, 16)],
+                    "decimals()": [6 if call["to"].lower() == USDC else 18],
+                    "asset()": [int(USDC, 16)],
+                    "convertToAssets(uint256)": [10**6],
+                    "total_weight_cursor()": [1, 0],
+                    "total_weight_entries(uint256)": [17, 100 * WAD],
+                    "components(address)": [1, 18, 6 if boost else 4, 1],
+                    "rewards(address,uint256)": [BASE * 3 // 2 if boost else BASE],
+                    "packed_total_weights(uint256)": [
+                        (600 * WAD // 10**10) << (50 * (17 % 5))
+                    ],
+                    "num_proposals(uint256)": [0 if MODE == "no_proposals" else 6],
+                    "num_votes(uint256,address)": [6],
+                    "weight(uint256,address)": [60 * WAD],
+                    "balanceOf(address)": [10 * WAD],
+                    "totalSupply()": [10 * WAD],
+                    "totalAssets()": [10 * WAD],
+                    "genesis()": [TODAY - 18 * EPOCH],
+                    "epoch_rewards(uint256)": [BASE * 9 // 2],
+                }[signature]
+                if MODE == "missing_boost" and boost:
+                    return {
                         "jsonrpc": "2.0",
-                        "id": request["id"],
+                        "id": item["id"],
                         "error": {"code": -32000, "message": "Unavailable"},
                     }
-                )
-            result = "0x" + "".join(f"{v:064x}" for v in values)
-        self.send({"jsonrpc": "2.0", "id": request["id"], "result": result})
+                result = "0x" + "".join(f"{v:064x}" for v in values)
+            return {"jsonrpc": "2.0", "id": item["id"], "result": result}
+
+        if isinstance(request, list):
+            return self.send([handle_rpc(item) for item in request])
+        self.send(handle_rpc(request))
 
 
 def check_composition(client: httpx.Client, dsn: str) -> None:

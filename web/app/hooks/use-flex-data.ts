@@ -1,7 +1,6 @@
 "use client";
 
-import { queryOptions, useInfiniteQuery, useQuery, useQueryClient, type QueryFunctionContext } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { queryOptions, useInfiniteQuery, useQuery, type QueryFunctionContext } from "@tanstack/react-query";
 import { apiUrl } from "../lib/api";
 import { fetchJson } from "../lib/fetch-json";
 
@@ -298,27 +297,11 @@ function performanceOptions(address: string | null, days: FlexPeriod) {
 }
 
 export function useFlexPerformance(address: string | null, days: FlexPeriod, enabled: boolean) {
-  const client = useQueryClient();
-  const query = useQuery({
-    ...performanceOptions(address, days), enabled,
+  return useQuery({
+    ...performanceOptions(address, days),
+    enabled,
     placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === address ? previous : undefined,
   });
-  useEffect(() => {
-    if (!enabled || !query.isSuccess || query.isPlaceholderData) return;
-    let cancelled = false;
-    void (async () => {
-      // Archive calculations are expensive; warm one period at a time after the visible result.
-      for (const period of FLEX_PERIODS) {
-        if (cancelled) break;
-        if (period !== days) await client.prefetchQuery(performanceOptions(address, period));
-      }
-    })();
-    return () => {
-      cancelled = true;
-      void client.cancelQueries({ queryKey: ["flex-performance", address], type: "inactive" });
-    };
-  }, [client, address, days, enabled, query.isSuccess, query.isPlaceholderData]);
-  return query;
 }
 
 function marketOptions<T>(address: string | null, path = "", query?: { days: FlexPeriod; interval: "day" }) {
@@ -355,30 +338,6 @@ export function useFlexMarketData(market: FlexMarket | null, days: FlexPeriod) {
     redemptionPriority: useQuery({ ...redemption, refetchInterval: 5 * 60_000 }),
     troveHealth: useQuery({ ...health, refetchInterval: 5 * 60_000 }),
   };
-}
-
-export function useFlexMarketPreload(markets: FlexMarket[]) {
-  const client = useQueryClient();
-  const addresses = markets.map(market => market.addresses.market).join(",");
-  const pegAddresses = markets.filter(market => market.has_market_peg).map(market => market.addresses.market).join(",");
-  useEffect(() => {
-    if (!addresses) return;
-    const targets = addresses.split(",");
-    const pegTargets = new Set(pegAddresses.split(","));
-    for (const address of targets) {
-      for (const days of FLEX_PERIODS) {
-        void client.prefetchQuery(marketHistoryOptions(address, days));
-      }
-      const { detail, peg, redemption, health } = marketResources(address);
-      void client.prefetchQuery(detail);
-      void client.prefetchQuery(redemption);
-      void client.prefetchQuery(health);
-      if (pegTargets.has(address)) void client.prefetchQuery(peg);
-    }
-    return () => {
-      for (const address of targets) void client.cancelQueries({ queryKey: ["flex-market", address], type: "inactive" });
-    };
-  }, [client, addresses, pegAddresses]);
 }
 
 export function useFlexMarkets() {

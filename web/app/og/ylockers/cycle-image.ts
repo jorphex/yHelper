@@ -28,7 +28,7 @@ export async function getYlockerCycleImage({ product, nativeWeek }: { product: s
   }
   let source: Response;
   try {
-    source = await fetch(internalApiUrl(`/ylockers/rewards/${product}/cycles/${nativeWeek}`), { cache: "no-store" });
+    source = await fetch(internalApiUrl(`/ylockers/rewards/${product}/cycles/${nativeWeek}`), { cache: "no-store", signal: AbortSignal.timeout(5000) });
   } catch {
     return NextResponse.json({ detail: "Image source unavailable" }, { status: 503, headers: { "cache-control": "no-store", "retry-after": "60" } });
   }
@@ -43,7 +43,7 @@ export async function getYlockerCycleImage({ product, nativeWeek }: { product: s
   }
   const response = await renderYlockerCycleImage(cycle);
   response.headers.set("content-type", "image/png");
-  response.headers.set("cache-control", "no-store");
+  response.headers.set("cache-control", "public, max-age=86400, s-maxage=604800, immutable");
   response.headers.set("content-location", `/og/ylockers/v2/${product}/${nativeWeek}`);
   response.headers.set("content-disposition", "inline");
   response.headers.set("x-content-type-options", "nosniff");

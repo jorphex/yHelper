@@ -17,14 +17,14 @@ export function MarketsTabPreloader() {
   const chain = queryInt(searchParams, "chain", null, { min: 1 });
 
   useEffect(() => {
-    const changes = CHANGE_WINDOWS.map(window => changesOptions({ universe, market, minTvl, minPoints, window }));
+    const changes = changesOptions({ universe, market, minTvl, minPoints, window: CHANGE_WINDOWS[0] });
     const discover = discoverOptions({ universe, market, minTvl, minPoints, sort: "tvl", dir: "desc", chain });
     const composition = compositionOptions({ universe, market, minTvl });
-    for (const options of changes) void queryClient.prefetchQuery(options);
+    void queryClient.prefetchQuery(changes);
     void queryClient.prefetchQuery(discover);
     void queryClient.prefetchQuery(composition);
     return () => {
-      for (const { queryKey } of [...changes, discover, composition]) {
+      for (const { queryKey } of [changes, discover, composition]) {
         void queryClient.cancelQueries({ queryKey, exact: true, type: "inactive" });
       }
     };

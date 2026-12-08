@@ -16,7 +16,6 @@ import {
   FLEX_PERIODS,
   useFlexMarketData,
   useFlexMarkets,
-  useFlexMarketPreload,
   type FlexEventsSummary,
   type FlexHistoryPoint,
   type FlexMarket,
@@ -1023,7 +1022,6 @@ function FlexPageContent() {
     ? data?.rows.find((market) => market.addresses.market === requestedMarket) ?? null
     : [...active].sort((a, b) => (b.metrics?.deposits_usd ?? 0) - (a.metrics?.deposits_usd ?? 0))[0] ?? null;
   const selectableMarkets = selected && selected.status !== "active" ? [...active, selected] : active;
-  useFlexMarketPreload(selectableMarkets);
   const period = (key: string) => FLEX_PERIODS.find(days => days === Number(searchParams.get(key))) ?? 30;
   const days = period("days");
   const performanceDays = period("pnl_days");

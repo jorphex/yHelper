@@ -648,7 +648,9 @@ def _get_alert_state(conn: psycopg.Connection, alert_key: str) -> dict | None:
                 status,
                 last_notified_at,
                 last_fired_at,
-                last_recovered_at
+                last_recovered_at,
+                last_success_at,
+                last_checked_at
             FROM alert_state
             WHERE alert_key = %s
             """,
@@ -662,6 +664,8 @@ def _get_alert_state(conn: psycopg.Connection, alert_key: str) -> dict | None:
         "last_notified_at": row[1],
         "last_fired_at": row[2],
         "last_recovered_at": row[3],
+        "last_success_at": row[4],
+        "last_checked_at": row[5],
     }
 
 
@@ -801,20 +805,32 @@ def _evaluate_job_stale_alert(conn: psycopg.Connection, *, job_name: str) -> Non
     if ALERT_DISCORD_WEBHOOK_URL:
         configured_channels.append("discord")
 
-    _upsert_alert_state(
-        conn,
-        alert_key=alert_key,
-        job_name=job_name,
-        status=status,
-        threshold_seconds=ALERT_STALE_SECONDS,
-        current_age_seconds=age_seconds,
-        last_success_at=last_success_at,
-        last_fired_at=last_fired_at,
-        last_recovered_at=last_recovered_at,
-        last_notified_at=last_notified_at,
-        notify_channels=configured_channels,
-        notify_result=notify_result,
+    prev_checked = (previous or {}).get("last_checked_at")
+    if isinstance(prev_checked, datetime) and prev_checked.tzinfo is None:
+        prev_checked = prev_checked.replace(tzinfo=UTC)
+    unchanged = (
+        previous is not None
+        and previous_status == status
+        and message is None
+        and previous.get("last_success_at") == last_success_at
+        and isinstance(prev_checked, datetime)
+        and (now - prev_checked).total_seconds() < 300
     )
+    if not unchanged:
+        _upsert_alert_state(
+            conn,
+            alert_key=alert_key,
+            job_name=job_name,
+            status=status,
+            threshold_seconds=ALERT_STALE_SECONDS,
+            current_age_seconds=age_seconds,
+            last_success_at=last_success_at,
+            last_fired_at=last_fired_at,
+            last_recovered_at=last_recovered_at,
+            last_notified_at=last_notified_at,
+            notify_channels=configured_channels,
+            notify_result=notify_result,
+        )
 
     if message:
         logging.info(

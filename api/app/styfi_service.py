@@ -475,7 +475,7 @@ def _styfi_recent_activity(cur: psycopg.Cursor, *, limit: int = 10) -> list[dict
             "product_contract": row.get("product_contract"),
             "amount_raw": str(row["amount_raw"]) if row.get("amount_raw") is not None else None,
             "amount_decimals": int(row["amount_decimals"]) if row.get("amount_decimals") is not None else None,
-            "amount_symbol": row.get("amount_symbol"),
+            "amount_symbol": row.get("amount_symbol") or None,
         }
         for row in rows
     ]

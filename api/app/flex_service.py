@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -66,19 +67,20 @@ def _coverage_start_bucket(value: datetime, interval: Literal["hour", "day"]) ->
 def _freshness(cur: psycopg.Cursor, now: datetime) -> dict[str, object]:
     cur.execute(
         """
-        WITH latest AS (
-            SELECT DISTINCT ON (market_address)
-                market_address, block_number, block_time
-            FROM flex_market_snapshots
-            WHERE chain_id = 1
-            ORDER BY market_address, sampled_hour DESC
-        )
         SELECT
-            COUNT(*) AS snapshot_markets,
-            (SELECT COUNT(*) FROM flex_market_dim WHERE chain_id = 1) AS discovered_markets,
-            MIN(block_time) AS indexed_through,
-            MIN(block_number) AS block_number
-        FROM latest
+            COUNT(s.block_time) AS snapshot_markets,
+            COUNT(*) AS discovered_markets,
+            MIN(s.block_time) AS indexed_through,
+            MIN(s.block_number) AS block_number
+        FROM flex_market_dim d
+        LEFT JOIN LATERAL (
+            SELECT block_number, block_time
+            FROM flex_market_snapshots
+            WHERE chain_id = d.chain_id AND market_address = d.market_address
+            ORDER BY sampled_hour DESC
+            LIMIT 1
+        ) s ON TRUE
+        WHERE d.chain_id = 1
         """
     )
     row = cur.fetchone() or {}
@@ -808,15 +810,13 @@ def flex_market_history_response(
         if isinstance(r.get("block_time"), datetime)
     ]
 
-    def _trailing_apr(series: list[tuple[int, float]], ts: int) -> float | None:
+    def _trailing_apr(series: list[tuple[int, float]], series_ts: list[int], ts: int) -> float | None:
         # Find latest point <= ts (within 14d staleness bound) and point closest to cur - 7d.
-        cur_pt = None
-        for pt_ts, pt_val in series:
-            if pt_ts <= ts:
-                cur_pt = (pt_ts, pt_val)
-            else:
-                break
-        if cur_pt is None or cur_pt[1] <= 0 or ts - cur_pt[0] > 14 * 86400:
+        idx = bisect_right(series_ts, ts) - 1
+        if idx < 0:
+            return None
+        cur_pt = series[idx]
+        if cur_pt[1] <= 0 or ts - cur_pt[0] > 14 * 86400:
             return None
         target = cur_pt[0] - 604800
         if target in pps_by_ts and series is pps_rows and pps_by_ts[target] > 0:
@@ -824,11 +824,24 @@ def flex_market_history_response(
             return apr if isfinite(apr) and -1.0 <= apr <= 5.0 else None
         prev_pt = None
         best_dist = 86401
-        for pt_ts, pt_val in series:
-            dist = abs(pt_ts - target)
-            if dist < best_dist and pt_val > 0:
+        pos = bisect_right(series_ts, target)
+        # Scan outward from insertion point while within 1 day of target.
+        for j in range(pos - 1, -1, -1):
+            dist = target - series_ts[j]
+            if dist >= best_dist:
+                break
+            if series[j][1] > 0:
                 best_dist = dist
-                prev_pt = (pt_ts, pt_val)
+                prev_pt = series[j]
+                break
+        for j in range(pos, len(series)):
+            dist = series_ts[j] - target
+            if dist >= best_dist:
+                break
+            if series[j][1] > 0:
+                best_dist = dist
+                prev_pt = series[j]
+                break
         if prev_pt is None or cur_pt[0] - prev_pt[0] < 6 * 86400:
             return None
         span_days = (cur_pt[0] - prev_pt[0]) / 86400.0
@@ -841,12 +854,14 @@ def flex_market_history_response(
         int(r["block_time"].timestamp()) if isinstance(r.get("block_time"), datetime) else None
         for r in rows
     ]
-    pps_aprs = [_trailing_apr(pps_rows, ts) if ts is not None else None for ts in row_timestamps] if len(pps_rows) >= 2 else []
+    pps_ts = [pt[0] for pt in pps_rows]
+    pps_aprs = [_trailing_apr(pps_rows, pps_ts, ts) if ts is not None else None for ts in row_timestamps] if len(pps_rows) >= 2 else []
     if any(value is not None for value in pps_aprs):
         coll_aprs = pps_aprs
         collateral_apr_source = "pps"
     else:
-        coll_aprs = [_trailing_apr(oracle_series, ts) if ts is not None else None for ts in row_timestamps]
+        oracle_ts = [pt[0] for pt in oracle_series]
+        coll_aprs = [_trailing_apr(oracle_series, oracle_ts, ts) if ts is not None else None for ts in row_timestamps]
         if any(value is not None for value in coll_aprs):
             collateral_apr_source = "oracle_price"
     points = []

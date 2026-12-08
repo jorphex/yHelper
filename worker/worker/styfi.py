@@ -9,6 +9,7 @@ from psycopg.types.json import Json
 
 from .config import (
     ETH_CALL_TIMEOUT_SEC,
+    ETH_RPC_URL,
     JOB_STYFI,
     STYFI_CHAIN_ID,
     STYFI_CONTRACTS,
@@ -18,7 +19,15 @@ from .config import (
     STYFI_STREAM_STATE,
 )
 from .db_state import _complete_run, _insert_run
-from .eth import _eth_call_address, _eth_call_string, _eth_call_uint, _to_int_or_none
+from .eth import (
+    _eth_call_address,
+    _eth_call_string,
+    _eth_call_uint,
+    _eth_rpc_batch_to_url,
+    _eth_selector,
+    _hex_to_int,
+    _to_int_or_none,
+)
 from .http import request, rpc_cache_hit
 from .styfi_apr import fetch_styfi_apr
 
@@ -184,18 +193,33 @@ def _fetch_styfi_snapshot_data(
     else:
         rpc_cache_hit()
         rpc_cache_hit()
-    current_epoch = _eth_call_uint(STYFI_CONTRACTS["reward_distributor"], "epoch()")
-    next_unfinalized_epoch = _eth_call_uint(STYFI_CONTRACTS["reward_distributor"], "last_epoch()")
+    batch_specs = [
+        (STYFI_CONTRACTS["reward_distributor"], "epoch()"),
+        (STYFI_CONTRACTS["reward_distributor"], "last_epoch()"),
+        (STYFI_CONTRACTS["yfi"], "totalSupply()"),
+        (STYFI_CONTRACTS["styfi"], "totalAssets()"),
+        (STYFI_CONTRACTS["styfi"], "totalSupply()"),
+        (STYFI_CONTRACTS["styfix"], "totalAssets()"),
+        (STYFI_CONTRACTS["styfix"], "totalSupply()"),
+    ]
+    batch_results = _eth_rpc_batch_to_url(
+        ETH_RPC_URL,
+        [("eth_call", [{"to": addr, "data": "0x" + _eth_selector(sig)}, "latest"]) for addr, sig in batch_specs],
+    )
+    (
+        current_epoch,
+        next_unfinalized_epoch,
+        yfi_total_supply,
+        styfi_total_assets,
+        styfi_total_supply,
+        styfix_total_assets,
+        styfix_total_supply,
+    ) = [int(_hex_to_int(raw) or 0) for raw in batch_results]
     genesis = _to_int_or_none(state.get("genesis"))
     if genesis is None or genesis <= 0:
         genesis = _eth_call_uint(STYFI_CONTRACTS["reward_distributor"], "genesis()")
     else:
         rpc_cache_hit()
-    yfi_total_supply = _eth_call_uint(STYFI_CONTRACTS["yfi"], "totalSupply()")
-    styfi_total_assets = _eth_call_uint(STYFI_CONTRACTS["styfi"], "totalAssets()")
-    styfi_total_supply = _eth_call_uint(STYFI_CONTRACTS["styfi"], "totalSupply()")
-    styfix_total_assets = _eth_call_uint(STYFI_CONTRACTS["styfix"], "totalAssets()")
-    styfix_total_supply = _eth_call_uint(STYFI_CONTRACTS["styfix"], "totalSupply()")
     reward_state = _fetch_styfi_site_reward_state()
     liquid_lockers_state = reward_state.get("liquid_lockers") if isinstance(reward_state, dict) else {}
     migrations_state = reward_state.get("migrations") if isinstance(reward_state, dict) else {}

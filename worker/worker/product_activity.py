@@ -556,7 +556,8 @@ def _backfill_styfi_activity_amounts(conn: psycopg.Connection, *, limit: int = 5
             WHERE
                 chain_id = %(chain_id)s
                 AND product_type IN ('styfi', 'styfix')
-                AND (amount_raw IS NULL OR amount_decimals IS NULL OR COALESCE(amount_symbol, '') = '')
+                AND amount_raw IS NULL
+                AND amount_symbol IS NULL
             ORDER BY block_time DESC, tx_hash DESC, log_index DESC
             LIMIT %(limit)s
             """,
@@ -597,6 +598,16 @@ def _backfill_styfi_activity_amounts(conn: psycopg.Connection, *, limit: int = 5
         for row in rows:
             log = logs_by_index.get(int(row["log_index"]))
             if not isinstance(log, dict):
+                updates.append(
+                    {
+                        "chain_id": chain_id,
+                        "tx_hash": tx_hash,
+                        "log_index": int(row["log_index"]),
+                        "amount_raw": None,
+                        "amount_decimals": None,
+                        "amount_symbol": "",
+                    }
+                )
                 continue
             payload = _product_activity_amount_payload(
                 product_type=str(row["product_type"]),
@@ -605,6 +616,16 @@ def _backfill_styfi_activity_amounts(conn: psycopg.Connection, *, limit: int = 5
                 reward_token_meta=reward_token_meta,
             )
             if payload["amount_raw"] is None and payload["amount_decimals"] is None and payload["amount_symbol"] is None:
+                updates.append(
+                    {
+                        "chain_id": chain_id,
+                        "tx_hash": tx_hash,
+                        "log_index": int(row["log_index"]),
+                        "amount_raw": None,
+                        "amount_decimals": None,
+                        "amount_symbol": "",
+                    }
+                )
                 continue
             updates.append(
                 {

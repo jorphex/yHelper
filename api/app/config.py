@@ -132,6 +132,14 @@ def _ensure_schema_columns() -> None:
             ALTER TABLE product_interactions ADD COLUMN IF NOT EXISTS amount_raw NUMERIC(78, 0);
             ALTER TABLE product_interactions ADD COLUMN IF NOT EXISTS amount_decimals INTEGER;
             ALTER TABLE product_interactions ADD COLUMN IF NOT EXISTS amount_symbol TEXT;
+            CREATE INDEX IF NOT EXISTS idx_ingestion_runs_job_id
+                ON ingestion_runs(job_name, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_ingestion_runs_job_status_ended
+                ON ingestion_runs(job_name, status, ended_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_pps_ts ON pps_timeseries(ts);
+            CREATE INDEX IF NOT EXISTS idx_product_interactions_pending_amount
+                ON product_interactions(chain_id, block_time DESC)
+                WHERE amount_raw IS NULL AND amount_symbol IS NULL;
             """
         )
         conn.commit()

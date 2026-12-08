@@ -158,6 +158,13 @@ CREATE TABLE IF NOT EXISTS flex_events (
 );
 CREATE INDEX IF NOT EXISTS idx_flex_events_time
     ON flex_events(block_time DESC, market_address, event_name);
+CREATE INDEX IF NOT EXISTS idx_flex_events_market_block
+    ON flex_events(chain_id, market_address, block_number DESC, log_index DESC);
+CREATE INDEX IF NOT EXISTS idx_flex_events_market_event_block
+    ON flex_events(chain_id, market_address, event_name, block_number DESC, log_index DESC);
+CREATE INDEX IF NOT EXISTS idx_flex_events_trove_id
+    ON flex_events(chain_id, market_address, (amounts->>'trove_id'), block_number DESC, log_index DESC)
+    WHERE (amounts->>'trove_id') IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS flex_sync_state (
     stream_name TEXT PRIMARY KEY,

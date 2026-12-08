@@ -147,7 +147,7 @@ function VaultReportsContent() {
     limit: query.limit,
     meaningfulOnly: query.meaningfulOnly,
   });
-  const catalog = useQuery(discoverOptions({ universe: "raw", market: "all", minTvl: 0, minPoints: 0, sort: "tvl", dir: "desc", chain: null }));
+  const catalog = useQuery(discoverOptions({ universe: "core", market: "all", minTvl: 0, minPoints: 0, sort: "tvl", dir: "desc", chain: null }));
   const [compact, setCompact] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
   useEffect(() => {

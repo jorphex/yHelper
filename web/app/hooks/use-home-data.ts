@@ -33,5 +33,5 @@ async function fetchHomeData(signal?: AbortSignal) {
 }
 
 export function useHomeData() {
-  return useQuery({ queryKey: ["home-products"], queryFn: ({ signal }) => fetchHomeData(signal), refetchInterval: 60_000, staleTime: 30_000 });
+  return useQuery({ queryKey: ["home-products"], queryFn: ({ signal }) => fetchHomeData(signal), refetchInterval: 5 * 60_000, staleTime: 60_000 });
 }

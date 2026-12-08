@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiUrl } from "../lib/api";
 import { fetchJson } from "../lib/fetch-json";
 
-const REPORT_REFRESH_MS = 60_000;
+const REPORT_REFRESH_MS = 3 * 60_000;
 
 type ReportResponse = {
   trailing_24h?: {

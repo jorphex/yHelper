@@ -83,7 +83,7 @@ def _changes_base_cte(*, max_vaults: int | None, filter_market: bool = False) ->
             {rank_clause}
             {market_clause}
     ),
-    performance_points AS (
+    performance_points AS NOT MATERIALIZED (
         SELECT p.chain_id, p.vault_address, p.ts,
             CASE WHEN {_locked_yvusd_filter_sql("p")}
                  THEN p.pps_raw * parent.pps_raw ELSE p.pps_raw END AS pps_raw

@@ -387,6 +387,7 @@ class HarvestWssListener(threading.Thread):
                     self._await_subscription_ack(ws, conn, contracts, subscription_id)
                     subscription_id += 1
                 now = datetime.now(UTC)
+                last_heartbeat_write = now
                 _upsert_harvest_sync_state(
                     conn,
                     chain_id=self.chain_id,
@@ -421,10 +422,12 @@ class HarvestWssListener(threading.Thread):
                         updated = self._handle_wss_message(conn, contracts, frame.data)
                     if not updated:
                         heartbeat_at = datetime.now(UTC)
-                        _upsert_harvest_sync_state(
-                            conn, chain_id=self.chain_id, cursor=None, observed_at=heartbeat_at,
-                            payload={"wss_connected": True, "wss_heartbeat_at": heartbeat_at.isoformat()},
-                        )
+                        if (heartbeat_at - last_heartbeat_write).total_seconds() >= HARVEST_WSS_HEARTBEAT_SEC:
+                            last_heartbeat_write = heartbeat_at
+                            _upsert_harvest_sync_state(
+                                conn, chain_id=self.chain_id, cursor=None, observed_at=heartbeat_at,
+                                payload={"wss_connected": True, "wss_heartbeat_at": heartbeat_at.isoformat()},
+                            )
         finally:
             try:
                 ws.close()

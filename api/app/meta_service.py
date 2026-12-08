@@ -48,9 +48,9 @@ def _freshness_snapshot(
         cur.execute(
             f"""
             WITH latest AS (
-                SELECT chain_id, vault_address, MAX(ts) AS latest_ts
-                FROM pps_timeseries
-                GROUP BY chain_id, vault_address
+                SELECT chain_id, vault_address, EXTRACT(EPOCH FROM last_point_time)::BIGINT AS latest_ts
+                FROM vault_metrics_latest
+                WHERE last_point_time IS NOT NULL
             ),
             annotated AS (
                 SELECT

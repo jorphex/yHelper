@@ -32,7 +32,7 @@ async function flexActiveDeposits(): Promise<number | null> {
   ];
   for (const url of urls) {
     try {
-      const response = await fetch(url, { cache: "no-store", headers: { accept: "application/json" } });
+      const response = await fetch(url, { cache: "no-store", headers: { accept: "application/json" }, signal: AbortSignal.timeout(4000) });
       if (!response.ok) continue;
       const data = await response.json() as FlexMarketSummary;
       const deposits = data.summary?.deposits_usd;

@@ -198,7 +198,7 @@ def _report_where_clause(*, chain_id: int | None, vault_address: str | None) -> 
         clauses.append("h.chain_id = %(chain_id)s")
         params["chain_id"] = chain_id
     if vault_address:
-        clauses.append("LOWER(h.vault_address) = %(vault_address)s")
+        clauses.append("h.vault_address = %(vault_address)s")
         params["vault_address"] = vault_address.lower()
     if not clauses:
         return "", params
@@ -333,10 +333,10 @@ def _recent_reports(
         FROM vault_harvests h
         LEFT JOIN vault_dim d
           ON d.chain_id = h.chain_id
-         AND LOWER(d.vault_address) = LOWER(h.vault_address)
+         AND d.vault_address = h.vault_address
         LEFT JOIN vault_dim s
           ON s.chain_id = h.chain_id
-         AND LOWER(s.vault_address) = LOWER(h.strategy_address)
+         AND s.vault_address = h.strategy_address
         WHERE h.block_time >= NOW() - (%(days)s * INTERVAL '1 day')
           {meaningful_sql}
         {where_sql}

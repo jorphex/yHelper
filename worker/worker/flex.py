@@ -354,23 +354,27 @@ def _discover_markets(
             "flex_api", {}
         )
         display = meta.get("display") if isinstance(meta.get("display"), dict) else {}
+        status = endorsement.get(market, "unendorsed")
+        market_status = (
+            "unendorsed"
+            if status == "unendorsed"
+            else ("deprecated" if row["contract_version"] == "1.0.0" else "active")
+        )
         params = (row.get("raw_metadata") or {}).get("params", {})
-        try:
-            params = _api_payload(
-                FLEX_API_PARAMS_URL,
-                {"chain_id": FLEX_CHAIN_ID, "trove_manager": market},
-            )
-        except FLEX_SOFT_ERRORS as exc:
-            LOGGER.debug("Flex market parameters unavailable for %s: %s", market, exc)
+        if market_status == "active" or not params:
+            try:
+                params = _api_payload(
+                    FLEX_API_PARAMS_URL,
+                    {"chain_id": FLEX_CHAIN_ID, "trove_manager": market},
+                )
+            except FLEX_SOFT_ERRORS as exc:
+                LOGGER.debug("Flex market parameters unavailable for %s: %s", market, exc)
         oracle_meta = (
             params.get("oracle") if isinstance(params.get("oracle"), dict) else {}
         )
-        status = endorsement.get(market, "unendorsed")
         row.update(
             endorsement_status=status,
-            market_status="unendorsed"
-            if status == "unendorsed"
-            else ("deprecated" if row["contract_version"] == "1.0.0" else "active"),
+            market_status=market_status,
             **parameters[market],
             oracle_description=str(oracle_meta.get("description") or "") or None,
             collateral_token_symbol=str(
@@ -1064,13 +1068,21 @@ def _reconcile(conn: psycopg.Connection, finalized_block: int) -> str:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT DISTINCT ON (s.market_address)
+                SELECT
                     s.market_address, s.collateral_raw, s.debt_raw, s.deposits_raw, s.lender_apr_wad, s.block_number,
                     s.deposits_usd_e18, d.borrow_token_decimals
-                FROM flex_market_snapshots s
-                JOIN flex_market_dim d USING (chain_id, market_address)
-                ORDER BY s.market_address, s.sampled_hour DESC
-                """
+                FROM flex_market_dim d
+                JOIN LATERAL (
+                    SELECT market_address, collateral_raw, debt_raw, deposits_raw, lender_apr_wad, block_number,
+                           deposits_usd_e18
+                    FROM flex_market_snapshots
+                    WHERE chain_id = d.chain_id AND market_address = d.market_address
+                    ORDER BY sampled_hour DESC
+                    LIMIT 1
+                ) s ON TRUE
+                WHERE d.chain_id = %s
+                """,
+                (FLEX_CHAIN_ID,),
             )
             snapshots = cur.fetchall()
         mismatch = False
