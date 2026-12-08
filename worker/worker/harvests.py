@@ -20,6 +20,7 @@ from .config import (
     HARVEST_BLOCK_SPAN_BY_CHAIN,
     HARVEST_WSS_CONNECT_TIMEOUT_SEC,
     HARVEST_WSS_ENABLED,
+    HARVEST_WSS_HEARTBEAT_PERSIST_SEC,
     HARVEST_WSS_HEARTBEAT_SEC,
     HARVEST_WSS_RECONCILE_SEC,
     HARVEST_WSS_REPLAY_BLOCKS,
@@ -71,24 +72,32 @@ def _select_harvest_contracts(conn: psycopg.Connection) -> dict[int, dict[str, s
     return {chain_id: mapping for chain_id, mapping in targets.items() if mapping}
 
 
-def _harvest_sync_state(conn: psycopg.Connection, chain_id: int) -> tuple[int | None, dict[str, object], datetime | None]:
+def _harvest_sync_states(
+    conn: psycopg.Connection,
+    chain_ids: list[int],
+) -> dict[int, tuple[int | None, dict[str, object], datetime | None]]:
+    if not chain_ids:
+        return {}
+    states: dict[int, tuple[int | None, dict[str, object], datetime | None]] = {}
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT cursor, payload, observed_at
+            SELECT chain_id, cursor, payload, observed_at
             FROM vault_harvest_sync_state
-            WHERE chain_id = %s
+            WHERE chain_id = ANY(%s)
             """,
-            (chain_id,),
+            (chain_ids,),
         )
-        row = cur.fetchone()
+        for chain_id, cursor_value, payload_value, observed_at in cur.fetchall():
+            payload = payload_value if isinstance(payload_value, dict) else {}
+            cursor = int(cursor_value) if cursor_value is not None else None
+            states[int(chain_id)] = (cursor, payload, observed_at)
     conn.commit()
-    if not row:
-        return None, {}, None
-    cursor_value, payload_value, observed_at = row
-    payload = payload_value if isinstance(payload_value, dict) else {}
-    cursor = int(cursor_value) if cursor_value is not None else None
-    return cursor, payload, observed_at
+    return states
+
+
+def _harvest_sync_state(conn: psycopg.Connection, chain_id: int) -> tuple[int | None, dict[str, object], datetime | None]:
+    return _harvest_sync_states(conn, [chain_id]).get(chain_id, (None, {}, None))
 
 
 def _upsert_harvest_sync_state(
@@ -98,6 +107,7 @@ def _upsert_harvest_sync_state(
     cursor: int | None,
     observed_at: datetime,
     payload: dict[str, object],
+    commit: bool = True,
 ) -> None:
     with conn.cursor() as cur:
         cur.execute(
@@ -120,6 +130,9 @@ def _upsert_harvest_sync_state(
                 observed_at = EXCLUDED.observed_at,
                 payload = COALESCE(vault_harvest_sync_state.payload, '{}'::jsonb) || EXCLUDED.payload,
                 updated_at = NOW()
+            WHERE vault_harvest_sync_state.cursor IS DISTINCT FROM COALESCE(EXCLUDED.cursor, vault_harvest_sync_state.cursor)
+               OR (COALESCE(vault_harvest_sync_state.payload, '{}'::jsonb) || EXCLUDED.payload)
+                  IS DISTINCT FROM COALESCE(vault_harvest_sync_state.payload, '{}'::jsonb)
             """,
             {
                 "chain_id": chain_id,
@@ -128,7 +141,8 @@ def _upsert_harvest_sync_state(
                 "payload": Json(redact(payload)),
             },
         )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def _parse_harvest_row(
@@ -200,7 +214,12 @@ def _parse_harvest_row(
     }
 
 
-def _upsert_vault_harvests(conn: psycopg.Connection, rows: list[dict[str, object]]) -> int:
+def _upsert_vault_harvests(
+    conn: psycopg.Connection,
+    rows: list[dict[str, object]],
+    *,
+    commit: bool = True,
+) -> int:
     if not rows:
         return 0
     with conn.cursor() as cur:
@@ -244,7 +263,8 @@ def _upsert_vault_harvests(conn: psycopg.Connection, rows: list[dict[str, object
             rows,
         )
         inserted = cur.rowcount
-    conn.commit()
+    if commit:
+        conn.commit()
     return inserted
 
 
@@ -253,11 +273,12 @@ def _harvest_wss_is_healthy(payload: dict[str, object], now: datetime) -> bool:
         return False
     if payload.get("wss_connected") is not True:
         return False
+    heartbeat_interval = max(HARVEST_WSS_HEARTBEAT_SEC, HARVEST_WSS_HEARTBEAT_PERSIST_SEC)
     try:
         heartbeat = datetime.fromisoformat(payload.get("wss_heartbeat_at", ""))
         if heartbeat.tzinfo is None:
             heartbeat = heartbeat.replace(tzinfo=UTC)
-        if not 0 <= (now - heartbeat).total_seconds() <= 3 * HARVEST_WSS_HEARTBEAT_SEC:
+        if not 0 <= (now - heartbeat).total_seconds() <= 3 * heartbeat_interval:
             return False
     except (TypeError, ValueError):
         return False
@@ -422,7 +443,11 @@ class HarvestWssListener(threading.Thread):
                         updated = self._handle_wss_message(conn, contracts, frame.data)
                     if not updated:
                         heartbeat_at = datetime.now(UTC)
-                        if (heartbeat_at - last_heartbeat_write).total_seconds() >= HARVEST_WSS_HEARTBEAT_SEC:
+                        persist_interval = max(
+                            HARVEST_WSS_HEARTBEAT_SEC,
+                            HARVEST_WSS_HEARTBEAT_PERSIST_SEC,
+                        )
+                        if (heartbeat_at - last_heartbeat_write).total_seconds() >= persist_interval:
                             last_heartbeat_write = heartbeat_at
                             _upsert_harvest_sync_state(
                                 conn, chain_id=self.chain_id, cursor=None, observed_at=heartbeat_at,
@@ -558,29 +583,30 @@ def _run_vault_harvests(
     try:
         if targets is None:
             targets = _select_harvest_contracts(conn)
+        sync_states = _harvest_sync_states(conn, list(targets))
         for chain_id, contracts in targets.items():
             try:
                 if not _rpc_url_for_chain(chain_id):
                     errors.append(f"{chain_id}:missing_rpc")
                     continue
-                cursor, sync_payload, _ = _harvest_sync_state(conn, chain_id)
+                cursor, sync_payload, _ = sync_states.get(chain_id, (None, {}, None))
                 now = datetime.now(UTC)
                 notifications_primed = bool(sync_payload.get("notifications_primed")) if isinstance(sync_payload, dict) else False
                 wss_url = _wss_url_for_chain(chain_id) if HARVEST_WSS_ENABLED else None
                 wss_healthy = bool(wss_url) and _harvest_wss_is_healthy(sync_payload, now)
                 should_reconcile = not bool(wss_url) or cursor is None or not wss_healthy or _harvest_wss_reconcile_due(sync_payload, now)
                 if not should_reconcile:
-                    _upsert_harvest_sync_state(
-                        conn,
-                        chain_id=chain_id,
-                        cursor=cursor,
-                        observed_at=now,
-                        payload={
-                            "status": "wss_live",
-                            "contracts": len(contracts),
-                            "last_http_skip_at": now.isoformat(),
-                        },
-                    )
+                    if sync_payload.get("status") != "wss_live" or sync_payload.get("contracts") != len(contracts):
+                        _upsert_harvest_sync_state(
+                            conn,
+                            chain_id=chain_id,
+                            cursor=cursor,
+                            observed_at=now,
+                            payload={
+                                "status": "wss_live",
+                                "contracts": len(contracts),
+                            },
+                        )
                     continue
                 latest_block = _eth_block_number_for_chain(chain_id)
                 start_block = _harvest_http_start_block(
@@ -619,6 +645,7 @@ def _run_vault_harvests(
                 while current_block <= latest_block:
                     end_block = min(latest_block, current_block + block_span - 1)
                     try:
+                        window_rows: list[dict[str, object]] = []
                         for address_chunk in _chunked(addresses, 100):
                             logs = _eth_get_logs_for_chain(
                                 chain_id,
@@ -627,7 +654,6 @@ def _run_vault_harvests(
                                 to_block=end_block,
                                 topics=[[EVENT_TOPIC_STRATEGY_REPORTED_V2, EVENT_TOPIC_STRATEGY_REPORTED_V3]],
                             )
-                            rows: list[dict[str, object]] = []
                             for log in logs:
                                 vault_address = str(log.get("address", "")).lower()
                                 vault_version = contracts.get(vault_address)
@@ -642,10 +668,7 @@ def _run_vault_harvests(
                                 )
                                 if row is None:
                                     continue
-                                rows.append(row)
-                            chain_inserted += _upsert_vault_harvests(conn, rows)
-                            if cursor is not None and notifications_primed and rows:
-                                _notify_harvest_rows(conn, rows)
+                                window_rows.append(row)
                     except Exception as window_exc:
                         conn.rollback()
                         if block_span <= 1 or not is_log_range_error(window_exc):
@@ -662,32 +685,43 @@ def _run_vault_harvests(
                         )
                         block_span = next_block_span
                         continue
-                    _upsert_harvest_sync_state(
-                        conn, chain_id=chain_id, cursor=max(cursor or 0, end_block),
-                        observed_at=datetime.now(UTC),
-                        payload={"status": "catching_up", "contracts": len(contracts)},
-                    )
+                    is_final_window = end_block >= latest_block
+                    with conn.transaction():
+                        chain_inserted += _upsert_vault_harvests(conn, window_rows, commit=False)
+                        if is_final_window:
+                            _upsert_harvest_sync_state(
+                                conn,
+                                chain_id=chain_id,
+                                cursor=latest_block,
+                                observed_at=datetime.now(UTC),
+                                payload={
+                                    "status": "success",
+                                    "contracts": len(contracts),
+                                    "from_block": start_block,
+                                    "to_block": latest_block,
+                                    "inserted": chain_inserted,
+                                    "last_http_reconcile_at": datetime.now(UTC).isoformat(),
+                                    "last_http_mode": "backfill" if cursor is None else ("catchup" if not wss_healthy else "reconcile"),
+                                    "wss_connected": wss_healthy,
+                                    "notifications_primed": True,
+                                    "last_http_error": None,
+                                },
+                                commit=False,
+                            )
+                        else:
+                            _upsert_harvest_sync_state(
+                                conn,
+                                chain_id=chain_id,
+                                cursor=max(cursor or 0, end_block),
+                                observed_at=datetime.now(UTC),
+                                payload={"status": "catching_up", "contracts": len(contracts)},
+                                commit=False,
+                            )
+                    if cursor is not None and notifications_primed and window_rows:
+                        _notify_harvest_rows(conn, window_rows)
                     current_block = end_block + 1
                     if block_span < max_block_span:
                         block_span = min(max_block_span, block_span + math.ceil((max_block_span - block_span) / 2))
-                _upsert_harvest_sync_state(
-                    conn,
-                    chain_id=chain_id,
-                    cursor=latest_block,
-                    observed_at=datetime.now(UTC),
-                    payload={
-                        "status": "success",
-                        "contracts": len(contracts),
-                        "from_block": start_block,
-                        "to_block": latest_block,
-                        "inserted": chain_inserted,
-                        "last_http_reconcile_at": datetime.now(UTC).isoformat(),
-                        "last_http_mode": "backfill" if cursor is None else ("catchup" if not wss_healthy else "reconcile"),
-                        "wss_connected": wss_healthy,
-                        "notifications_primed": True,
-                        "last_http_error": None,
-                    },
-                )
                 inserted_total += chain_inserted
             except Exception as chain_exc:
                 conn.rollback()

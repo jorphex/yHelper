@@ -300,7 +300,12 @@ def _fetch_styfi_snapshot_data(
     return snapshot, epochs, sync_state
 
 
-def _upsert_styfi_snapshot(conn: psycopg.Connection, snapshot: dict[str, object]) -> None:
+def _upsert_styfi_snapshot(
+    conn: psycopg.Connection,
+    snapshot: dict[str, object],
+    *,
+    commit: bool = True,
+) -> None:
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -339,13 +344,28 @@ def _upsert_styfi_snapshot(conn: psycopg.Connection, snapshot: dict[str, object]
                 liquid_lockers_staked_raw = EXCLUDED.liquid_lockers_staked_raw,
                 migrated_yfi_raw = EXCLUDED.migrated_yfi_raw,
                 combined_staked_raw = EXCLUDED.combined_staked_raw
+            WHERE styfi_snapshots.reward_epoch IS DISTINCT FROM EXCLUDED.reward_epoch
+               OR styfi_snapshots.yfi_total_supply_raw IS DISTINCT FROM EXCLUDED.yfi_total_supply_raw
+               OR styfi_snapshots.styfi_total_assets_raw IS DISTINCT FROM EXCLUDED.styfi_total_assets_raw
+               OR styfi_snapshots.styfi_total_supply_raw IS DISTINCT FROM EXCLUDED.styfi_total_supply_raw
+               OR styfi_snapshots.styfix_total_assets_raw IS DISTINCT FROM EXCLUDED.styfix_total_assets_raw
+               OR styfi_snapshots.styfix_total_supply_raw IS DISTINCT FROM EXCLUDED.styfix_total_supply_raw
+               OR styfi_snapshots.liquid_lockers_staked_raw IS DISTINCT FROM EXCLUDED.liquid_lockers_staked_raw
+               OR styfi_snapshots.migrated_yfi_raw IS DISTINCT FROM EXCLUDED.migrated_yfi_raw
+               OR styfi_snapshots.combined_staked_raw IS DISTINCT FROM EXCLUDED.combined_staked_raw
             """,
             snapshot,
         )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
-def _upsert_styfi_epoch_stats(conn: psycopg.Connection, rows: list[dict[str, object]]) -> int:
+def _upsert_styfi_epoch_stats(
+    conn: psycopg.Connection,
+    rows: list[dict[str, object]],
+    *,
+    commit: bool = True,
+) -> int:
     if not rows:
         return 0
     with conn.cursor() as cur:
@@ -387,11 +407,17 @@ def _upsert_styfi_epoch_stats(conn: psycopg.Connection, rows: list[dict[str, obj
             """,
             rows,
         )
-    conn.commit()
+    if commit:
+        conn.commit()
     return len(rows)
 
 
-def _upsert_styfi_sync_state(conn: psycopg.Connection, state: dict[str, object]) -> None:
+def _upsert_styfi_sync_state(
+    conn: psycopg.Connection,
+    state: dict[str, object],
+    *,
+    commit: bool = True,
+) -> None:
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -416,10 +442,14 @@ def _upsert_styfi_sync_state(conn: psycopg.Connection, state: dict[str, object])
                 observed_at = EXCLUDED.observed_at,
                 payload = EXCLUDED.payload,
                 updated_at = NOW()
+            WHERE styfi_sync_state.chain_id IS DISTINCT FROM EXCLUDED.chain_id
+               OR styfi_sync_state.cursor IS DISTINCT FROM EXCLUDED.cursor
+               OR styfi_sync_state.payload IS DISTINCT FROM EXCLUDED.payload
             """,
             {**state, "payload": Json(state["payload"])},
         )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 
@@ -437,9 +467,10 @@ def _run_styfi_snapshot(conn: psycopg.Connection) -> tuple[int, int, int]:
             previous = cur.fetchone()
         conn.commit()
         snapshot, epochs, sync_state = _fetch_styfi_snapshot_data(cached_epochs, previous[0] if previous else None)
-        _upsert_styfi_snapshot(conn, snapshot)
-        epoch_rows = _upsert_styfi_epoch_stats(conn, epochs)
-        _upsert_styfi_sync_state(conn, sync_state)
+        with conn.transaction():
+            _upsert_styfi_snapshot(conn, snapshot, commit=False)
+            epoch_rows = _upsert_styfi_epoch_stats(conn, epochs, commit=False)
+            _upsert_styfi_sync_state(conn, sync_state, commit=False)
         summary = {
             "observed_at": snapshot["observed_at"].isoformat(),
             "reward_epoch": snapshot["reward_epoch"],

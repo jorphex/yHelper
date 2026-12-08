@@ -72,6 +72,10 @@ def _upsert_sync_state(
                 observed_at = COALESCE(EXCLUDED.observed_at, ylocker_reward_sync_state.observed_at),
                 payload = ylocker_reward_sync_state.payload || EXCLUDED.payload,
                 updated_at = NOW()
+            WHERE ylocker_reward_sync_state.chain_id IS DISTINCT FROM EXCLUDED.chain_id
+               OR ylocker_reward_sync_state.distributor_address IS DISTINCT FROM EXCLUDED.distributor_address
+               OR ylocker_reward_sync_state.cursor IS DISTINCT FROM COALESCE(EXCLUDED.cursor, ylocker_reward_sync_state.cursor)
+               OR (ylocker_reward_sync_state.payload || EXCLUDED.payload) IS DISTINCT FROM ylocker_reward_sync_state.payload
             """,
             (
                 product,

@@ -486,7 +486,7 @@ def main():
             assert (
                 markets[0]["min_debt_raw"] == 100
                 and markets[0]["market_status"] == "unendorsed"
-                and markets[0]["oracle_description"] == "fixture 123"
+                and markets[0]["oracle_description"] == "fixture 100"
             )
             conn.execute(
                 "UPDATE flex_market_dim SET raw_metadata = raw_metadata - 'parameter_identity' WHERE market_address=%s",

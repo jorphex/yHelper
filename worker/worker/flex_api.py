@@ -120,17 +120,14 @@ def _validated_redemption_priority_payload(
     }
 
 
-def _store_redemption_priority_success(
+def _store_redemption_priority_successes(
     conn: psycopg.Connection,
-    *,
-    market_address: str,
-    source_url: str,
-    payload: dict[str, object],
-    validated: dict[str, object],
-    attempted_at: datetime,
+    rows: list[tuple[object, ...]],
 ) -> None:
+    if not rows:
+        return
     with conn.cursor() as cur:
-        cur.execute(
+        cur.executemany(
             """
             INSERT INTO flex_redemption_priority_current (
                 chain_id, market_address, source_block_number, source_block_time,
@@ -148,31 +145,18 @@ def _store_redemption_priority_success(
                 attempted_at = EXCLUDED.attempted_at,
                 last_error = NULL
             """,
-            (
-                FLEX_CHAIN_ID,
-                market_address,
-                validated["source_block_number"],
-                validated["source_block_time"],
-                validated["total_debt_raw"],
-                Json(validated["points"]),
-                Json(payload),
-                source_url,
-                attempted_at,
-                attempted_at,
-            ),
+            rows,
         )
 
 
-def _record_redemption_priority_failure(
+def _record_redemption_priority_failures(
     conn: psycopg.Connection,
-    *,
-    market_address: str,
-    source_url: str,
-    attempted_at: datetime,
-    error: str,
+    rows: list[tuple[object, ...]],
 ) -> None:
+    if not rows:
+        return
     with conn.cursor() as cur:
-        cur.execute(
+        cur.executemany(
             """
             INSERT INTO flex_redemption_priority_current (
                 chain_id, market_address, source_url, attempted_at, last_error
@@ -182,7 +166,7 @@ def _record_redemption_priority_failure(
                 attempted_at = EXCLUDED.attempted_at,
                 last_error = EXCLUDED.last_error
             """,
-            (FLEX_CHAIN_ID, market_address, source_url, attempted_at, redact(error)[:500]),
+            rows,
         )
 
 
@@ -190,8 +174,8 @@ def _sync_redemption_priorities(
     conn: psycopg.Connection,
     markets: list[dict[str, object]],
 ) -> dict[str, int]:
-    ready = 0
-    failed = 0
+    success_rows: list[tuple[object, ...]] = []
+    failure_rows: list[tuple[object, ...]] = []
     for market in markets:
         market_address = str(market["market_address"]).lower()
         attempted_at = datetime.now(UTC)
@@ -205,27 +189,30 @@ def _sync_redemption_priorities(
                 {"chain_id": FLEX_CHAIN_ID, "trove_manager": market_address},
             )
             validated = _validated_redemption_priority_payload(payload, market_address)
-            _store_redemption_priority_success(
-                conn,
-                market_address=market_address,
-                source_url=source_url,
-                payload=payload,
-                validated=validated,
-                attempted_at=attempted_at,
+            success_rows.append(
+                (
+                    FLEX_CHAIN_ID,
+                    market_address,
+                    validated["source_block_number"],
+                    validated["source_block_time"],
+                    validated["total_debt_raw"],
+                    Json(validated["points"]),
+                    Json(payload),
+                    source_url,
+                    attempted_at,
+                    attempted_at,
+                )
             )
-            ready += 1
         except FLEX_SOFT_ERRORS as exc:
-            _record_redemption_priority_failure(
-                conn,
-                market_address=market_address,
-                source_url=source_url,
-                attempted_at=attempted_at,
-                error=str(exc),
+            failure_rows.append(
+                (FLEX_CHAIN_ID, market_address, source_url, attempted_at, redact(str(exc))[:500])
             )
-            failed += 1
             LOGGER.warning("Flex redemption priority unavailable for %s: %s", market_address, exc)
-        conn.commit()
-    return {"ready": ready, "failed": failed}
+    if success_rows or failure_rows:
+        with conn.transaction():
+            _store_redemption_priority_successes(conn, success_rows)
+            _record_redemption_priority_failures(conn, failure_rows)
+    return {"ready": len(success_rows), "failed": len(failure_rows)}
 
 
 def _validated_trove_health_payload(

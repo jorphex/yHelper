@@ -617,56 +617,128 @@ def _send_notifications(message: str) -> dict[str, object]:
     return {"attempted": attempted, "delivered": delivered, "errors": errors}
 
 
-def _get_job_status(conn: psycopg.Connection, job_name: str) -> tuple[datetime | None, int | None]:
-    now = datetime.now(UTC)
+_ALERT_STATE_UPSERT_SQL = """
+INSERT INTO alert_state (
+    alert_key,
+    job_name,
+    status,
+    threshold_seconds,
+    current_age_seconds,
+    last_success_at,
+    last_checked_at,
+    last_fired_at,
+    last_recovered_at,
+    last_notified_at,
+    notify_channels,
+    last_notify_result
+) VALUES (
+    %(alert_key)s,
+    %(job_name)s,
+    %(status)s,
+    %(threshold_seconds)s,
+    %(current_age_seconds)s,
+    %(last_success_at)s,
+    NOW(),
+    %(last_fired_at)s,
+    %(last_recovered_at)s,
+    %(last_notified_at)s,
+    %(notify_channels)s,
+    %(last_notify_result)s
+)
+ON CONFLICT (alert_key) DO UPDATE SET
+    job_name = EXCLUDED.job_name,
+    status = EXCLUDED.status,
+    threshold_seconds = EXCLUDED.threshold_seconds,
+    current_age_seconds = EXCLUDED.current_age_seconds,
+    last_success_at = EXCLUDED.last_success_at,
+    last_checked_at = NOW(),
+    last_fired_at = EXCLUDED.last_fired_at,
+    last_recovered_at = EXCLUDED.last_recovered_at,
+    last_notified_at = EXCLUDED.last_notified_at,
+    notify_channels = EXCLUDED.notify_channels,
+    last_notify_result = EXCLUDED.last_notify_result
+WHERE alert_state.job_name IS DISTINCT FROM EXCLUDED.job_name
+   OR alert_state.status IS DISTINCT FROM EXCLUDED.status
+   OR alert_state.threshold_seconds IS DISTINCT FROM EXCLUDED.threshold_seconds
+   OR alert_state.last_success_at IS DISTINCT FROM EXCLUDED.last_success_at
+   OR alert_state.last_fired_at IS DISTINCT FROM EXCLUDED.last_fired_at
+   OR alert_state.last_recovered_at IS DISTINCT FROM EXCLUDED.last_recovered_at
+   OR alert_state.last_notified_at IS DISTINCT FROM EXCLUDED.last_notified_at
+   OR alert_state.notify_channels IS DISTINCT FROM EXCLUDED.notify_channels
+   OR alert_state.last_notify_result IS DISTINCT FROM EXCLUDED.last_notify_result
+"""
+
+
+def _get_job_statuses(
+    conn: psycopg.Connection,
+    job_names: tuple[str, ...],
+    now: datetime,
+) -> dict[str, tuple[datetime | None, int | None]]:
+    out: dict[str, tuple[datetime | None, int | None]] = {name: (None, None) for name in job_names}
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT MAX(ended_at) FILTER (WHERE status = 'success') AS last_success_at
+            SELECT job_name, MAX(ended_at) FILTER (WHERE status = 'success') AS last_success_at
             FROM ingestion_runs
-            WHERE job_name = %s
+            WHERE job_name = ANY(%s)
+            GROUP BY job_name
             """,
-            (job_name,),
+            (list(job_names),),
         )
-        row = cur.fetchone()
-    if not row:
-        return None, None
-    last_success_at = row[0]
-    if not isinstance(last_success_at, datetime):
-        return None, None
-    if last_success_at.tzinfo is None:
-        last_success_at = last_success_at.replace(tzinfo=UTC)
-    age_seconds = max(0, int((now - last_success_at).total_seconds()))
-    return last_success_at, age_seconds
+        for job_name, last_success_at in cur.fetchall():
+            if not isinstance(last_success_at, datetime):
+                continue
+            if last_success_at.tzinfo is None:
+                last_success_at = last_success_at.replace(tzinfo=UTC)
+            age_seconds = max(0, int((now - last_success_at).total_seconds()))
+            out[str(job_name)] = (last_success_at, age_seconds)
+    return out
 
 
-def _get_alert_state(conn: psycopg.Connection, alert_key: str) -> dict | None:
+def _get_job_status(conn: psycopg.Connection, job_name: str) -> tuple[datetime | None, int | None]:
+    return _get_job_statuses(conn, (job_name,), datetime.now(UTC))[job_name]
+
+
+def _get_alert_states(conn: psycopg.Connection, alert_keys: list[str]) -> dict[str, dict[str, object]]:
+    if not alert_keys:
+        return {}
+    states: dict[str, dict[str, object]] = {}
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT
+                alert_key,
                 status,
+                threshold_seconds,
                 last_notified_at,
                 last_fired_at,
                 last_recovered_at,
                 last_success_at,
-                last_checked_at
+                last_checked_at,
+                notify_channels,
+                last_notify_result
             FROM alert_state
-            WHERE alert_key = %s
+            WHERE alert_key = ANY(%s)
             """,
-            (alert_key,),
+            (alert_keys,),
         )
-        row = cur.fetchone()
-    if not row:
-        return None
-    return {
-        "status": row[0],
-        "last_notified_at": row[1],
-        "last_fired_at": row[2],
-        "last_recovered_at": row[3],
-        "last_success_at": row[4],
-        "last_checked_at": row[5],
-    }
+        for row in cur.fetchall():
+            states[str(row[0])] = {
+                "status": row[1],
+                "threshold_seconds": row[2],
+                "last_notified_at": row[3],
+                "last_fired_at": row[4],
+                "last_recovered_at": row[5],
+                "last_success_at": row[6],
+                "last_checked_at": row[7],
+                "notify_channels": list(row[8] or []),
+                "last_notify_result": row[9],
+            }
+    return states
+
+
+def _get_alert_state(conn: psycopg.Connection, alert_key: str) -> dict | None:
+    return _get_alert_states(conn, [alert_key]).get(alert_key)
 
 
 def _upsert_alert_state(
@@ -683,50 +755,11 @@ def _upsert_alert_state(
     last_notified_at: datetime | None,
     notify_channels: list[str],
     notify_result: dict[str, object],
+    commit: bool = True,
 ) -> None:
     with conn.cursor() as cur:
         cur.execute(
-            """
-            INSERT INTO alert_state (
-                alert_key,
-                job_name,
-                status,
-                threshold_seconds,
-                current_age_seconds,
-                last_success_at,
-                last_checked_at,
-                last_fired_at,
-                last_recovered_at,
-                last_notified_at,
-                notify_channels,
-                last_notify_result
-            ) VALUES (
-                %(alert_key)s,
-                %(job_name)s,
-                %(status)s,
-                %(threshold_seconds)s,
-                %(current_age_seconds)s,
-                %(last_success_at)s,
-                NOW(),
-                %(last_fired_at)s,
-                %(last_recovered_at)s,
-                %(last_notified_at)s,
-                %(notify_channels)s,
-                %(last_notify_result)s
-            )
-            ON CONFLICT (alert_key) DO UPDATE SET
-                job_name = EXCLUDED.job_name,
-                status = EXCLUDED.status,
-                threshold_seconds = EXCLUDED.threshold_seconds,
-                current_age_seconds = EXCLUDED.current_age_seconds,
-                last_success_at = EXCLUDED.last_success_at,
-                last_checked_at = NOW(),
-                last_fired_at = EXCLUDED.last_fired_at,
-                last_recovered_at = EXCLUDED.last_recovered_at,
-                last_notified_at = EXCLUDED.last_notified_at,
-                notify_channels = EXCLUDED.notify_channels,
-                last_notify_result = EXCLUDED.last_notify_result
-            """,
+            _ALERT_STATE_UPSERT_SQL,
             {
                 "alert_key": alert_key,
                 "job_name": job_name,
@@ -741,14 +774,19 @@ def _upsert_alert_state(
                 "last_notify_result": Json(redact(notify_result)),
             },
         )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
-def _evaluate_job_stale_alert(conn: psycopg.Connection, *, job_name: str) -> None:
+def _build_job_stale_alert_update(
+    *,
+    job_name: str,
+    now: datetime,
+    last_success_at: datetime | None,
+    age_seconds: int | None,
+    previous: dict[str, object] | None,
+) -> dict[str, object] | None:
     alert_key = f"ingestion_stale:{job_name}"
-    now = datetime.now(UTC)
-    last_success_at, age_seconds = _get_job_status(conn, job_name)
-    previous = _get_alert_state(conn, alert_key)
     previous_status = (previous or {}).get("status")
     previous_notified = (previous or {}).get("last_notified_at")
 
@@ -805,33 +843,6 @@ def _evaluate_job_stale_alert(conn: psycopg.Connection, *, job_name: str) -> Non
     if ALERT_DISCORD_WEBHOOK_URL:
         configured_channels.append("discord")
 
-    prev_checked = (previous or {}).get("last_checked_at")
-    if isinstance(prev_checked, datetime) and prev_checked.tzinfo is None:
-        prev_checked = prev_checked.replace(tzinfo=UTC)
-    unchanged = (
-        previous is not None
-        and previous_status == status
-        and message is None
-        and previous.get("last_success_at") == last_success_at
-        and isinstance(prev_checked, datetime)
-        and (now - prev_checked).total_seconds() < 300
-    )
-    if not unchanged:
-        _upsert_alert_state(
-            conn,
-            alert_key=alert_key,
-            job_name=job_name,
-            status=status,
-            threshold_seconds=ALERT_STALE_SECONDS,
-            current_age_seconds=age_seconds,
-            last_success_at=last_success_at,
-            last_fired_at=last_fired_at,
-            last_recovered_at=last_recovered_at,
-            last_notified_at=last_notified_at,
-            notify_channels=configured_channels,
-            notify_result=notify_result,
-        )
-
     if message:
         logging.info(
             "Alert notify attempted for %s: delivered=%s errors=%s",
@@ -840,8 +851,59 @@ def _evaluate_job_stale_alert(conn: psycopg.Connection, *, job_name: str) -> Non
             len(notify_result.get("errors", [])),
         )
 
+    redacted_result = redact(notify_result)
+    unchanged = (
+        previous is not None
+        and message is None
+        and previous_status == status
+        and previous.get("threshold_seconds") == ALERT_STALE_SECONDS
+        and previous.get("last_success_at") == last_success_at
+        and previous.get("last_fired_at") == last_fired_at
+        and previous.get("last_recovered_at") == last_recovered_at
+        and previous.get("last_notified_at") == last_notified_at
+        and previous.get("notify_channels") == configured_channels
+        and previous.get("last_notify_result") == redacted_result
+    )
+    if unchanged:
+        return None
+    return {
+        "alert_key": alert_key,
+        "job_name": job_name,
+        "status": status,
+        "threshold_seconds": ALERT_STALE_SECONDS,
+        "current_age_seconds": age_seconds,
+        "last_success_at": last_success_at,
+        "last_fired_at": last_fired_at,
+        "last_recovered_at": last_recovered_at,
+        "last_notified_at": last_notified_at,
+        "notify_channels": configured_channels,
+        "last_notify_result": Json(redacted_result),
+    }
 
-def _prune_obsolete_alert_state(conn: psycopg.Connection, *, active_job_names: tuple[str, ...]) -> int:
+
+def _evaluate_job_stale_alert(conn: psycopg.Connection, *, job_name: str) -> None:
+    now = datetime.now(UTC)
+    last_success_at, age_seconds = _get_job_status(conn, job_name)
+    previous = _get_alert_state(conn, f"ingestion_stale:{job_name}")
+    row = _build_job_stale_alert_update(
+        job_name=job_name,
+        now=now,
+        last_success_at=last_success_at,
+        age_seconds=age_seconds,
+        previous=previous,
+    )
+    if row is not None:
+        with conn.cursor() as cur:
+            cur.execute(_ALERT_STATE_UPSERT_SQL, row)
+        conn.commit()
+
+
+def _prune_obsolete_alert_state(
+    conn: psycopg.Connection,
+    *,
+    active_job_names: tuple[str, ...],
+    commit: bool = True,
+) -> int:
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -852,17 +914,37 @@ def _prune_obsolete_alert_state(conn: psycopg.Connection, *, active_job_names: t
             (list(active_job_names),),
         )
         deleted = cur.rowcount or 0
-    if deleted:
+    if commit and deleted:
         conn.commit()
     return int(deleted)
 
 
 def _evaluate_alerts(conn: psycopg.Connection) -> None:
     active_job_names = (JOB_KONG_SNAPSHOT, JOB_KONG_PPS, JOB_PROTOCOL_TVL, JOB_PRODUCT_ACTIVITY)
-    _evaluate_job_stale_alert(conn, job_name=JOB_KONG_SNAPSHOT)
-    _evaluate_job_stale_alert(conn, job_name=JOB_KONG_PPS)
-    _evaluate_job_stale_alert(conn, job_name=JOB_PROTOCOL_TVL)
-    _evaluate_job_stale_alert(conn, job_name=JOB_PRODUCT_ACTIVITY)
-    deleted = _prune_obsolete_alert_state(conn, active_job_names=active_job_names)
+    now = datetime.now(UTC)
+    alert_keys = [f"ingestion_stale:{job_name}" for job_name in active_job_names]
+    job_statuses = _get_job_statuses(conn, active_job_names, now)
+    existing_states = _get_alert_states(conn, alert_keys)
+    # Release read transaction before any external alert notifications.
+    conn.commit()
+
+    pending_rows: list[dict[str, object]] = []
+    for job_name in active_job_names:
+        last_success_at, age_seconds = job_statuses[job_name]
+        row = _build_job_stale_alert_update(
+            job_name=job_name,
+            now=now,
+            last_success_at=last_success_at,
+            age_seconds=age_seconds,
+            previous=existing_states.get(f"ingestion_stale:{job_name}"),
+        )
+        if row is not None:
+            pending_rows.append(row)
+
+    with conn.transaction():
+        if pending_rows:
+            with conn.cursor() as cur:
+                cur.executemany(_ALERT_STATE_UPSERT_SQL, pending_rows)
+        deleted = _prune_obsolete_alert_state(conn, active_job_names=active_job_names, commit=False)
     if deleted:
         logging.info("Pruned %s obsolete alert_state rows", deleted)

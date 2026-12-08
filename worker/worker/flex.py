@@ -452,6 +452,8 @@ def _discover_markets(
                 oracle_description = EXCLUDED.oracle_description,
                 raw_metadata = EXCLUDED.raw_metadata,
                 updated_at = NOW()
+            WHERE (to_jsonb(flex_market_dim) - ARRAY['discovered_at', 'updated_at'])
+                  IS DISTINCT FROM (to_jsonb(EXCLUDED) - ARRAY['discovered_at', 'updated_at'])
             """,
             discovered,
         )
@@ -573,6 +575,8 @@ def _set_sync_cursor(
                 observed_at = EXCLUDED.observed_at,
                 payload = EXCLUDED.payload,
                 updated_at = NOW()
+            WHERE flex_sync_state.cursor IS DISTINCT FROM EXCLUDED.cursor
+               OR flex_sync_state.payload IS DISTINCT FROM EXCLUDED.payload
             """,
             (stream, FLEX_CHAIN_ID, cursor, observed_at, Json(redact(payload))),
         )
@@ -711,6 +715,13 @@ def _sync_events(
                         amounts = EXCLUDED.amounts,
                         raw_event = EXCLUDED.raw_event,
                         ingested_at = NOW()
+                    WHERE flex_events.block_number IS DISTINCT FROM EXCLUDED.block_number
+                       OR flex_events.block_hash IS DISTINCT FROM EXCLUDED.block_hash
+                       OR flex_events.block_time IS DISTINCT FROM EXCLUDED.block_time
+                       OR flex_events.event_name IS DISTINCT FROM EXCLUDED.event_name
+                       OR flex_events.actors IS DISTINCT FROM EXCLUDED.actors
+                       OR flex_events.amounts IS DISTINCT FROM EXCLUDED.amounts
+                       OR flex_events.raw_event IS DISTINCT FROM EXCLUDED.raw_event
                     """,
                     rows,
                 )
@@ -1031,6 +1042,8 @@ def _sync_snapshots(
                     lender_apr_wad = EXCLUDED.lender_apr_wad,
                     avg_borrow_rate_raw = EXCLUDED.avg_borrow_rate_raw,
                     collected_at = NOW()
+                WHERE (to_jsonb(flex_market_snapshots) - ARRAY['collected_at'])
+                      IS DISTINCT FROM (to_jsonb(EXCLUDED) - ARRAY['collected_at'])
                 """,
                 rows,
             )

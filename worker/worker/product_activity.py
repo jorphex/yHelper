@@ -217,22 +217,27 @@ def _product_activity_claim_rows(
     return list(kept.values())
 
 
-def _product_activity_cursor(conn: psycopg.Connection, chain_id: int) -> int | None:
+def _product_activity_cursors(conn: psycopg.Connection, chain_ids: list[int]) -> dict[int, int | None]:
+    if not chain_ids:
+        return {}
+    cursors: dict[int, int | None] = {}
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT cursor
+            SELECT chain_id, cursor
             FROM product_activity_sync_state
-            WHERE chain_id = %s
+            WHERE chain_id = ANY(%s)
             """,
-            (chain_id,),
+            (chain_ids,),
         )
-        row = cur.fetchone()
+        for chain_id, value in cur.fetchall():
+            cursors[int(chain_id)] = int(value) if value is not None else None
     conn.commit()
-    if not row:
-        return None
-    value = row[0]
-    return int(value) if value is not None else None
+    return cursors
+
+
+def _product_activity_cursor(conn: psycopg.Connection, chain_id: int) -> int | None:
+    return _product_activity_cursors(conn, [chain_id]).get(chain_id)
 
 
 def _upsert_product_activity_sync_state(
@@ -242,6 +247,7 @@ def _upsert_product_activity_sync_state(
     cursor: int | None,
     observed_at: datetime,
     payload: dict[str, object],
+    commit: bool = True,
 ) -> None:
     with conn.cursor() as cur:
         cur.execute(
@@ -264,6 +270,8 @@ def _upsert_product_activity_sync_state(
                 observed_at = EXCLUDED.observed_at,
                 payload = EXCLUDED.payload,
                 updated_at = NOW()
+            WHERE product_activity_sync_state.cursor IS DISTINCT FROM COALESCE(EXCLUDED.cursor, product_activity_sync_state.cursor)
+               OR product_activity_sync_state.payload IS DISTINCT FROM EXCLUDED.payload
             """,
             {
                 "chain_id": chain_id,
@@ -272,10 +280,16 @@ def _upsert_product_activity_sync_state(
                 "payload": Json(redact(payload)),
             },
         )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
-def _upsert_product_interactions(conn: psycopg.Connection, rows: list[dict[str, object]]) -> int:
+def _upsert_product_interactions(
+    conn: psycopg.Connection,
+    rows: list[dict[str, object]],
+    *,
+    commit: bool = True,
+) -> int:
     if not rows:
         return 0
     with conn.cursor() as cur:
@@ -318,11 +332,15 @@ def _upsert_product_interactions(conn: psycopg.Connection, rows: list[dict[str, 
                 amount_raw = COALESCE(product_interactions.amount_raw, EXCLUDED.amount_raw),
                 amount_decimals = COALESCE(product_interactions.amount_decimals, EXCLUDED.amount_decimals),
                 amount_symbol = COALESCE(product_interactions.amount_symbol, EXCLUDED.amount_symbol)
+            WHERE (product_interactions.amount_raw IS NULL AND EXCLUDED.amount_raw IS NOT NULL)
+               OR (product_interactions.amount_decimals IS NULL AND EXCLUDED.amount_decimals IS NOT NULL)
+               OR (product_interactions.amount_symbol IS NULL AND EXCLUDED.amount_symbol IS NOT NULL)
             """,
             rows,
         )
         inserted = cur.rowcount
-    conn.commit()
+    if commit:
+        conn.commit()
     return inserted
 
 
@@ -334,6 +352,7 @@ def _run_product_activity(conn: psycopg.Connection) -> tuple[int, int]:
     try:
         targets = _select_product_activity_contracts(conn)
         reward_token_meta = _product_activity_reward_token_meta(conn)
+        cursors_by_chain = _product_activity_cursors(conn, list(targets))
         for chain_id, contracts in targets.items():
             try:
                 rpc_url = _rpc_url_for_chain(chain_id)
@@ -341,7 +360,7 @@ def _run_product_activity(conn: psycopg.Connection) -> tuple[int, int]:
                     errors.append(f"{chain_id}:missing_rpc")
                     continue
                 latest_block = _eth_block_number_for_chain(chain_id)
-                cursor = _product_activity_cursor(conn, chain_id)
+                cursor = cursors_by_chain.get(chain_id)
                 if cursor is None:
                     backfill_start = int((datetime.now(UTC) - timedelta(days=PRODUCT_ACTIVITY_BACKFILL_DAYS)).timestamp())
                     start_block = _find_block_at_or_after(chain_id, backfill_start)
@@ -378,6 +397,7 @@ def _run_product_activity(conn: psycopg.Connection) -> tuple[int, int]:
                 while current_block <= latest_block:
                     end_block = min(latest_block, current_block + block_span - 1)
                     try:
+                        window_rows: list[dict[str, object]] = []
                         for addresses, topics_filter in query_groups:
                             for address_chunk in _chunked(addresses, 100):
                                 logs = _eth_get_logs_for_chain(
@@ -387,7 +407,6 @@ def _run_product_activity(conn: psycopg.Connection) -> tuple[int, int]:
                                     to_block=end_block,
                                     topics=topics_filter,
                                 )
-                                rows: list[dict[str, object]] = []
                                 for log in logs:
                                     topics = log.get("topics")
                                     if not isinstance(topics, list) or not topics:
@@ -418,7 +437,7 @@ def _run_product_activity(conn: psycopg.Connection) -> tuple[int, int]:
                                     if block_timestamp is None:
                                         continue
                                     block_time = datetime.fromtimestamp(block_timestamp, tz=UTC)
-                                    rows.append(
+                                    window_rows.append(
                                         {
                                             "chain_id": chain_id,
                                             "block_number": block_number,
@@ -440,11 +459,6 @@ def _run_product_activity(conn: psycopg.Connection) -> tuple[int, int]:
                                             ),
                                         }
                                     )
-                                chain_inserted += _upsert_product_interactions(conn, rows)
-                                if chain_id == STYFI_CHAIN_ID and cursor is not None and rows:
-                                    styfi_rows = [row for row in rows if str(row.get("product_type")) in {"styfi", "styfix"}]
-                                    if styfi_rows:
-                                        _notify_styfi_activity_rows(conn, styfi_rows)
                         if styfi_claim_addresses:
                             claim_logs = _eth_get_logs_for_chain(
                                 chain_id,
@@ -453,16 +467,14 @@ def _run_product_activity(conn: psycopg.Connection) -> tuple[int, int]:
                                 to_block=end_block,
                                 topics=[[EVENT_TOPIC_CLAIM]],
                             )
-                            claim_rows = _product_activity_claim_rows(
-                                claim_logs=claim_logs,
-                                chain_id=chain_id,
-                                reward_token_meta=reward_token_meta,
-                                block_ts_cache=block_ts_cache,
+                            window_rows.extend(
+                                _product_activity_claim_rows(
+                                    claim_logs=claim_logs,
+                                    chain_id=chain_id,
+                                    reward_token_meta=reward_token_meta,
+                                    block_ts_cache=block_ts_cache,
+                                )
                             )
-                            if claim_rows:
-                                chain_inserted += _upsert_product_interactions(conn, claim_rows)
-                                if chain_id == STYFI_CHAIN_ID and cursor is not None:
-                                    _notify_styfi_activity_rows(conn, claim_rows)
                     except Exception as window_exc:
                         conn.rollback()
                         if block_span <= 1 or not is_log_range_error(window_exc):
@@ -479,22 +491,33 @@ def _run_product_activity(conn: psycopg.Connection) -> tuple[int, int]:
                         )
                         block_span = next_block_span
                         continue
+                    is_final_window = end_block >= latest_block
+                    if window_rows or is_final_window:
+                        with conn.transaction():
+                            if window_rows:
+                                chain_inserted += _upsert_product_interactions(conn, window_rows, commit=False)
+                            if is_final_window:
+                                _upsert_product_activity_sync_state(
+                                    conn,
+                                    chain_id=chain_id,
+                                    cursor=latest_block,
+                                    observed_at=datetime.now(UTC),
+                                    payload={
+                                        "status": "success",
+                                        "contracts": len(contracts),
+                                        "from_block": start_block,
+                                        "to_block": latest_block,
+                                        "inserted": chain_inserted,
+                                    },
+                                    commit=False,
+                                )
+                    if chain_id == STYFI_CHAIN_ID and cursor is not None and window_rows:
+                        styfi_rows = [row for row in window_rows if str(row.get("product_type")) in {"styfi", "styfix"}]
+                        if styfi_rows:
+                            _notify_styfi_activity_rows(conn, styfi_rows)
                     current_block = end_block + 1
                     if block_span < max_block_span:
                         block_span = min(max_block_span, block_span + math.ceil((max_block_span - block_span) / 2))
-                _upsert_product_activity_sync_state(
-                    conn,
-                    chain_id=chain_id,
-                    cursor=latest_block,
-                    observed_at=datetime.now(UTC),
-                    payload={
-                        "status": "success",
-                        "contracts": len(contracts),
-                        "from_block": start_block,
-                        "to_block": latest_block,
-                        "inserted": chain_inserted,
-                    },
-                )
                 logging.info(
                     "Product activity chain complete: chain=%s inserted=%s",
                     chain_id,

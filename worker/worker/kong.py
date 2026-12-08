@@ -215,18 +215,14 @@ def _fetch_kong_pps(chain_id: int, vault_address: str) -> list[tuple[int, float]
     return best_partial
 
 
-def _upsert_pps_points(conn: psycopg.Connection, chain_id: int, vault_address: str, points: list[tuple[int, float]]) -> int:
-    if not points:
+def _upsert_pps_rows(
+    conn: psycopg.Connection,
+    rows: list[dict[str, object]],
+    *,
+    commit: bool = True,
+) -> int:
+    if not rows:
         return 0
-    rows = [
-        {
-            "vault_address": vault_address,
-            "chain_id": chain_id,
-            "ts": t,
-            "pps_raw": v,
-        }
-        for t, v in points
-    ]
     with conn.cursor() as cur:
         cur.executemany(
             """
@@ -240,22 +236,64 @@ def _upsert_pps_points(conn: psycopg.Connection, chain_id: int, vault_address: s
             rows,
         )
         changed = cur.rowcount
-    conn.commit()
+    if commit:
+        conn.commit()
     return changed
 
 
-def _refresh_pps(
-    conn: psycopg.Connection, chain_id: int, address: str
-) -> tuple[list[tuple[int, float]], int]:
+def _upsert_pps_points(conn: psycopg.Connection, chain_id: int, vault_address: str, points: list[tuple[int, float]]) -> int:
+    if not points:
+        return 0
+    rows = [
+        {
+            "vault_address": vault_address,
+            "chain_id": chain_id,
+            "ts": t,
+            "pps_raw": v,
+        }
+        for t, v in points
+    ]
+    return _upsert_pps_rows(conn, rows, commit=True)
+
+
+def _load_stored_pps(
+    conn: psycopg.Connection,
+    keys: list[tuple[int, str]],
+) -> dict[tuple[int, str], list[tuple[int, float]]]:
+    if not keys:
+        return {}
+    chain_ids = [chain_id for chain_id, _ in keys]
+    addresses = [address for _, address in keys]
+    stored: dict[tuple[int, str], list[tuple[int, float]]] = {}
     with conn.cursor() as cur:
         cur.execute(
-            """SELECT ts, pps_raw FROM pps_timeseries WHERE chain_id = %s AND vault_address = %s
-               ORDER BY ts DESC LIMIT %s""",
-            (chain_id, address, KONG_PPS_LIMIT),
+            """
+            SELECT r.chain_id, r.vault_address, p.ts, p.pps_raw
+            FROM (
+                SELECT DISTINCT chain_id, vault_address
+                FROM unnest(%s::integer[], %s::text[]) AS t(chain_id, vault_address)
+            ) r
+            JOIN LATERAL (
+                SELECT ts, pps_raw
+                FROM pps_timeseries
+                WHERE chain_id = r.chain_id AND vault_address = r.vault_address
+                ORDER BY ts DESC
+                LIMIT %s
+            ) p ON TRUE
+            """,
+            (chain_ids, addresses, KONG_PPS_LIMIT),
         )
-        stored = [(int(ts), float(value)) for ts, value in cur.fetchall()]
-    conn.commit()
-    today = datetime.now(UTC).date()
+        for chain_id, address, ts, value in cur.fetchall():
+            stored.setdefault((int(chain_id), str(address)), []).append((int(ts), float(value)))
+    return stored
+
+
+def _fetch_pps_for_target(
+    chain_id: int,
+    address: str,
+    stored: list[tuple[int, float]],
+    today: date,
+) -> tuple[list[tuple[int, float]], list[dict[str, object]], tuple[date, int] | None]:
     repaired, count = PPS_REPAIRS.get((chain_id, address), (None, 0))
     full = repaired != today or len(stored) < min(2, count)
     points = (
@@ -268,13 +306,21 @@ def _refresh_pps(
             timestamp=_utc_midnight_epoch_days_ago(2),
         )
     )
-    changed = _upsert_pps_points(conn, chain_id, address, points)
-    if full:
-        PPS_REPAIRS[(chain_id, address)] = (today, len(points))
+    stored_map = dict(stored)
+    pending_rows = [
+        {
+            "vault_address": address,
+            "chain_id": chain_id,
+            "ts": t,
+            "pps_raw": v,
+        }
+        for t, v in points
+        if stored_map.get(t) != v
+    ]
+    repair_entry = (today, len(points)) if full else None
     # Retain long-window anchors and let new/corrected upstream points win.
-    merged = dict(stored)
-    merged.update(points)
-    return sorted(merged.items())[-KONG_PPS_LIMIT:], changed
+    stored_map.update(points)
+    return sorted(stored_map.items())[-KONG_PPS_LIMIT:], pending_rows, repair_entry
 
 
 def _apy_for_window(points: list[tuple[int, float]], days: int) -> float | None:
@@ -322,7 +368,12 @@ def _compute_metrics(chain_id: int, vault_address: str, points: list[tuple[int, 
     }
 
 
-def _upsert_metrics(conn: psycopg.Connection, rows: list[dict]) -> int:
+def _upsert_metrics(
+    conn: psycopg.Connection,
+    rows: list[dict],
+    *,
+    commit: bool = True,
+) -> int:
     if not rows:
         return 0
     with conn.cursor() as cur:
@@ -357,11 +408,19 @@ def _upsert_metrics(conn: psycopg.Connection, rows: list[dict]) -> int:
                 apy_30d = EXCLUDED.apy_30d,
                 apy_90d = EXCLUDED.apy_90d,
                 momentum_7d_30d = EXCLUDED.momentum_7d_30d
+            WHERE vault_metrics_latest.points_count IS DISTINCT FROM EXCLUDED.points_count
+               OR vault_metrics_latest.last_point_time IS DISTINCT FROM EXCLUDED.last_point_time
+               OR vault_metrics_latest.apy_7d IS DISTINCT FROM EXCLUDED.apy_7d
+               OR vault_metrics_latest.apy_30d IS DISTINCT FROM EXCLUDED.apy_30d
+               OR vault_metrics_latest.apy_90d IS DISTINCT FROM EXCLUDED.apy_90d
+               OR vault_metrics_latest.momentum_7d_30d IS DISTINCT FROM EXCLUDED.momentum_7d_30d
             """,
             rows,
         )
-    conn.commit()
-    return len(rows)
+        changed = cur.rowcount
+    if commit:
+        conn.commit()
+    return changed
 
 
 def _cleanup_old_data(conn: psycopg.Connection) -> dict[str, int]:
@@ -483,14 +542,33 @@ def _run_kong_ingestion(conn: psycopg.Connection) -> tuple[int, int, int]:
         if not targets:
             _complete_run(conn, run_id, "success", 0, json.dumps({"note": "no eligible vaults"}))
             return run_id, 0, 0
+        preload_keys = list(targets)
+        if (1, LOCKED_YVUSD_ADDRESS) in target_keys and (1, YVUSD_ADDRESS) not in target_keys:
+            preload_keys.append((1, YVUSD_ADDRESS))
+        stored_pps = _load_stored_pps(conn, preload_keys)
+        # Release the read transaction before network calls.
+        conn.commit()
+
+        today = datetime.now(UTC).date()
+        pending_pps_rows: list[dict[str, object]] = []
+        pending_repairs: dict[tuple[int, str], tuple[date, int]] = {}
+        merged_by_key: dict[tuple[int, str], list[tuple[int, float]]] = {}
         metric_payload: list[dict] = []
         locked_points = None
         for chain_id, vault_address in targets:
             try:
-                points, changed = _refresh_pps(conn, chain_id, vault_address)
+                points, pps_rows, repair_entry = _fetch_pps_for_target(
+                    chain_id,
+                    vault_address,
+                    stored_pps.get((chain_id, vault_address), []),
+                    today,
+                )
+                if repair_entry is not None:
+                    pending_repairs[(chain_id, vault_address)] = repair_entry
                 if not points:
                     continue
-                pps_rows_stored += changed
+                pending_pps_rows.extend(pps_rows)
+                merged_by_key[(chain_id, vault_address)] = points
                 if chain_id == 1 and vault_address == LOCKED_YVUSD_ADDRESS:
                     locked_points = points
                     computed = None
@@ -499,7 +577,6 @@ def _run_kong_ingestion(conn: psycopg.Connection) -> tuple[int, int, int]:
                 if computed:
                     metric_payload.append(computed)
             except Exception as exc:
-                conn.rollback()
                 if len(errors) < 10:
                     errors.append(f"{chain_id}:{vault_address}:{exc}")
             if KONG_SLEEP_BETWEEN_REQ_MS > 0:
@@ -507,15 +584,20 @@ def _run_kong_ingestion(conn: psycopg.Connection) -> tuple[int, int, int]:
         if locked_points is not None:
             # Keep raw locker PPS intact; its realized return also earns parent PPS.
             # Run after all refreshes so target ordering cannot select stale parents.
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT ts, pps_raw FROM pps_timeseries WHERE chain_id=1 AND vault_address=%s ORDER BY ts DESC LIMIT %s",
-                    (YVUSD_ADDRESS, KONG_PPS_LIMIT),
-                )
-                parent = {int(ts): float(value) for ts, value in cur.fetchall() if value > 0}
+            parent_points = merged_by_key.get(
+                (1, YVUSD_ADDRESS),
+                stored_pps.get((1, YVUSD_ADDRESS), []),
+            )
+            parent = {int(ts): float(value) for ts, value in parent_points if value > 0}
             combined = [(ts, value * parent[ts]) for ts, value in locked_points if ts in parent and value > 0]
-            metric_payload.append(_compute_metrics(1, LOCKED_YVUSD_ADDRESS, combined))
-        metrics_rows = _upsert_metrics(conn, metric_payload)
+            computed_locked = _compute_metrics(1, LOCKED_YVUSD_ADDRESS, combined)
+            if computed_locked:
+                metric_payload.append(computed_locked)
+        if pending_pps_rows or metric_payload:
+            with conn.transaction():
+                pps_rows_stored = _upsert_pps_rows(conn, pending_pps_rows, commit=False)
+                metrics_rows = _upsert_metrics(conn, metric_payload, commit=False)
+        PPS_REPAIRS.update(pending_repairs)
         summary = {"targets": len(targets), "points": pps_rows_stored, "metrics": metrics_rows, "errors": errors}
         _complete_run(conn, run_id, "success", pps_rows_stored, json.dumps(summary))
         logging.info(
