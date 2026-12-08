@@ -22,9 +22,11 @@ services:
       - yhelper-net
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-yhelper} -d ${POSTGRES_DB:-yhelper}"]
-      interval: 10s
+      interval: 60s
       timeout: 5s
       retries: 5
+      start_period: 30s
+      start_interval: 5s
 
   yhelper-api:
     build:
@@ -66,9 +68,11 @@ services:
       - yhelper-net
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
-      interval: 15s
+      interval: 60s
       timeout: 5s
       retries: 5
+      start_period: 30s
+      start_interval: 5s
 
   yhelper-worker:
     build:
