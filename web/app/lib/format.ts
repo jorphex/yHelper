@@ -68,7 +68,7 @@ const USD_COMPACT_FORMATTER = new Intl.NumberFormat("en-US", {
   notation: "compact",
   style: "currency",
   currency: "USD",
-  maximumFractionDigits: 1,
+  maximumFractionDigits: 2,
 });
 
 export function formatUsd(value: number | null | undefined): string {
@@ -168,4 +168,10 @@ export function explorerTxUrl(chainId: number, txHash: string): string | null {
   const base = CHAIN_EXPLORER_BASES[chainId];
   if (!base) return null;
   return `${base}/tx/${encodeURIComponent(txHash)}`;
+}
+
+export function shortTime(value?: string | null) {
+  if (!value) return "n/a";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "n/a" : date.toISOString().slice(11, 16) + " UTC";
 }

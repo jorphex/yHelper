@@ -2,7 +2,6 @@ export function Footer() {
   return (
     <footer className="app-footer">
       <div className="footer-inner">
-        <div className="footer-brand">yHelper</div>
         <nav className="footer-links">
           <a
             href="https://yearn.fi"
@@ -18,7 +17,7 @@ export function Footer() {
             rel="noopener noreferrer"
             className="footer-link external-link-inline"
           >
-            X / Twitter
+            X
           </a>
           <a
             href="https://github.com/yearn"
@@ -29,7 +28,6 @@ export function Footer() {
             GitHub
           </a>
         </nav>
-        <span className="footer-tagline">Data tooling for Yearn</span>
       </div>
     </footer>
   );

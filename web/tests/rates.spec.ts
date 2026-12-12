@@ -18,7 +18,8 @@ for (const mode of ["valid", "stale_price"] as const) {
     } }));
     await page.goto("/");
     const home = page.locator(".product-entry").filter({ has: page.getByRole("heading", { name: /stYFI/ }) });
-    await expect(home.locator(".product-metric")).toHaveText(mode === "valid" ? "8.00–20.00%" : "Unavailable");
+    await expect(home.locator(".product-metric")).toHaveText(mode === "valid" ? "8.00% base APR" : "Unavailable");
+    if (mode === "valid") await expect(home).toContainText("Up to 20.00% with Vote Boost");
     await page.goto("/styfi");
     const rate = page.locator(".kpi-card").filter({ hasText: "stYFI APR range" });
     if (mode === "valid") {

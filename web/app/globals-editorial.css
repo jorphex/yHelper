@@ -68,8 +68,8 @@
   
   /* Text hierarchy - warm, not stark */
   --text-primary: #fafafa;
-  --text-secondary: #a0a0a0;
-  --text-tertiary: #858585;
+  --text-secondary: #bdbdbd;
+  --text-tertiary: #a3a3a3;
   --text-muted: #595959;
   
   /* Yearn Blue - Refined */
@@ -151,7 +151,7 @@
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
   
   /* Layout */
-  --sidebar-width: 260px;
+  --sidebar-width: clamp(190px, 16vw, 220px);
   --content-max: 1200px;
   --header-height: 72px;
 
@@ -463,7 +463,7 @@ h4 { font-size: var(--text-xl); }
   display: none;
   position: fixed;
   top: var(--space-4);
-  left: var(--space-4);
+  right: var(--space-4);
   z-index: var(--z-sidebar-toggle);
   width: 40px;
   height: 40px;
@@ -513,11 +513,6 @@ h4 { font-size: var(--text-xl); }
   margin-top: 0;
   margin-bottom: var(--space-4);
   letter-spacing: -0.03em;
-}
-
-.page-title-accent {
-  color: var(--accent);
-  font-style: normal;
 }
 
 .page-description {

@@ -87,6 +87,7 @@ export function Sidebar() {
 
   return (
     <>
+      <div className="mobile-brand"><Link href="/" className="sidebar-logo" onClick={() => setIsOpen(false)}>yHelper</Link></div>
       <button
         ref={toggleRef}
         type="button"
@@ -121,6 +122,7 @@ export function Sidebar() {
           return (
           <Link
             key={item.href}
+            onClick={() => setIsOpen(false)}
             href={item.href}
             aria-current={active ? "page" : undefined}
             className={`sidebar-link ${active ? "is-active" : ""}`}
@@ -137,6 +139,7 @@ export function Sidebar() {
         {externalLinks.map((item) => (
           <a
             key={item.href}
+            onClick={() => setIsOpen(false)}
             href={item.href}
             target="_blank"
             rel="noopener noreferrer"

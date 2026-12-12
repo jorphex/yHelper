@@ -6,7 +6,7 @@ import { apiUrl } from "../lib/api";
 import { fetchJson } from "../lib/fetch-json";
 import type { StakingAprState } from "../lib/staking-apr";
 
-type StYfiSnapshotPoint = {
+export type StYfiSnapshotPoint = {
   observed_at?: string | null;
   reward_epoch?: number | null;
   styfi_staked?: number | null;
@@ -43,7 +43,7 @@ type StYfiRecentActivityPoint = {
   amount_symbol?: string | null;
 };
 
-type StYfiResponse = {
+export type StYfiResponse = {
   filters?: {
     days?: number;
     epoch_limit?: number;

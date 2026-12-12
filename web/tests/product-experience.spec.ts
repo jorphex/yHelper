@@ -11,9 +11,10 @@ test("Home keeps every destination available when sources fail", async ({ page }
   await page.route("**/api/**", (route) => route.fulfill({ status: 503, body: "Unavailable" }));
   await page.goto("/");
   await expect(page.getByText("Staking snapshot is unavailable")).toBeVisible();
-  for (const name of ["View staking rewards", "Explore lending markets", "View locker rewards", "Vault reports →", "Find a vault"]) {
+  for (const name of ["stYFI · View staking rewards", "Flex · Explore lending markets", "Locker rewards · View deposits", "Vault reports"]) {
     await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
   }
+  await expect(page.getByRole("button", { name: "Find a vault" })).toBeVisible();
   expect(pulseRequests).toEqual([]);
 });
 
@@ -48,10 +49,13 @@ test("Home charts fully indexed reward weeks in order and keeps the marks visibl
   });
   await page.goto("/");
   await expect(page.locator(".product-metric").filter({ hasText: "1,000 crvUSD" })).toBeVisible();
-  await expect(page.getByText("Value at deposit · completed week · updates delayed")).toBeVisible();
+  await expect(page.getByText(/Full week .*updates delayed/)).toBeVisible();
   const weeks = page.getByRole("list", { name: "Completed weekly deposits in crvUSD, oldest first" }).getByRole("listitem");
   await expect(weeks).toHaveText(["Nov 5–Nov 12 UTC · 0 crvUSD", "Nov 12–Nov 19 UTC · 2,000 crvUSD", "Nov 19–Nov 26 UTC · 1,000 crvUSD"]);
-  expect(await weeks.evaluateAll(items => items.map(item => item.getBoundingClientRect().height))).toEqual([0, 24, 12]);
+  const heights = await weeks.evaluateAll(items => items.map(item => item.getBoundingClientRect().height));
+  expect(heights[0]).toBe(0);
+  expect(heights[1]).toBeGreaterThan(20);
+  expect(heights[2]).toBeCloseTo(heights[1] / 2, 1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -182,13 +186,13 @@ test("Mobile navigation and Flex chart controls stay usable", async ({ page }) =
 test("Home totals use active rows and disclose delayed staking prices", async ({ page }) => {
   await page.route("**/api/styfi?**", (route) => route.fulfill({ json: { current_reward_state: { epoch: 17, styfi_current_apr: .12, source_state: "ready", yfi_price_state: "delayed" }, freshness: { latest_snapshot_age_seconds: 10 } } }));
   await page.route("**/api/flex/markets?**", (route) => route.fulfill({ json: { freshness: { data_state: "ready" }, summary: { deposits_usd: 99000 }, rows: [
-    { status: "active", metrics: { deposits_usd: 27000 } },
+    { status: "active", label: "Active pair", metrics: { deposits_usd: 27000 } },
     { status: "unendorsed", metrics: { deposits_usd: 72000 } },
   ] } }));
   await page.route("**/api/ylockers/rewards?**", (route) => route.fulfill({ status: 503, body: "Unavailable" }));
   await page.goto("/");
-  await expect(page.getByText("$27,000 deposited in active markets", { exact: true })).toBeVisible();
-  await expect(page.getByText("1 market", { exact: true })).toBeVisible();
+  await expect(page.getByTitle("$27,000 deposited in active markets")).toBeVisible();
+  await expect(page.getByText("1 lending market", { exact: true })).toBeVisible();
   await expect(page.getByText("APR uses a delayed YFI price.", { exact: true })).toBeVisible();
 });
 
