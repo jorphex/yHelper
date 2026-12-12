@@ -21,14 +21,14 @@ for (const mode of ["valid", "stale_price"] as const) {
     await expect(home.locator(".product-metric")).toHaveText(mode === "valid" ? "8.00% base APR" : "Unavailable");
     if (mode === "valid") await expect(home).toContainText("Up to 20.00% with Vote Boost");
     await page.goto("/styfi");
-    const rate = page.locator(".kpi-card").filter({ hasText: "stYFI APR range" });
+    const rate = page.locator(".product-stats");
     if (mode === "valid") {
-      await expect(rate.getByText("Base APR", { exact: true }).locator("..").locator("dd")).toHaveText("8.00%");
+      await expect(rate.getByText("stYFI base APR", { exact: true }).locator("..").locator("dd")).toHaveText("8.00%");
       await expect(rate.getByText("Max with Vote Boost", { exact: true }).locator("..").locator("dd")).toHaveText("20.00%");
-      await expect(rate).toContainText("stYFIx 20.00% APR");
+      await expect(rate.getByText("stYFIx APR").locator("..").locator("dd")).toHaveText("20.00%");
     } else {
       await expect(rate).toContainText("Unavailable");
-      await expect(rate.getByText("Base APR", { exact: true })).toHaveCount(0);
+      await expect(rate.getByText("stYFI base APR", { exact: true })).toHaveCount(0);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`staking-${mode}-mobile.png`) });
@@ -41,17 +41,28 @@ for (const pending of [false, true]) {
     const data = pending ? evidence.pending_allocations : evidence.epoch_allocations;
     await page.route("**/api/styfi?**", route => route.fulfill({ json: data }));
     await page.goto("/styfi");
+    await page.getByRole("button", { name: "Epoch rewards" }).click();
+    await expect(page.getByText(/Epoch 18 .*Allocation pending/)).toBeVisible();
+    const bars = page.getByRole("list", { name: "Settled epochs" }).getByRole("button");
+    await expect(bars).toHaveCount(pending ? 10 : 11);
+    await page.getByLabel("Reward series").selectOption("reward_vote_boost");
+    await expect(bars.last()).toHaveAccessibleName(/920.55/);
+    await bars.last().press("ArrowLeft");
+    await expect(page.locator(".epoch-heading")).toContainText(pending ? "Epoch 15" : "Epoch 16");
+    await expect(page.getByText(/amounts are unavailable/)).toBeVisible();
+    await bars.first().press("End");
+    await page.getByRole("button", { name: "Exact values" }).click();
     const table = page.getByRole("table", { name: "Epoch allocations" });
     await expect(table.getByRole("columnheader", { name: "Vote Boost" })).toBeVisible();
     await expect(table.getByRole("columnheader", { name: "stYFIx", exact: true })).toHaveCount(0);
-    await expect(table.locator('td[data-label="Epoch"]')).toHaveText(["18", "17", "16", "15", "14", "13", "12", "11", "10", "9", "8", "7"]);
-    const row = table.getByRole("row").filter({ has: page.locator('td[data-label="Epoch"]').filter({ hasText: /^17$/ }) });
-    await expect(row).toContainText(pending ? "Pending" : "Finalized");
-    if (pending) await expect(row.locator('td[data-label="Vote Boost"]')).toHaveText("Pending");
+    const settled = data.series.epochs.filter((row: { is_finalized: boolean }) => row.is_finalized).reverse();
+    await expect(table.locator('td[data-label="Epoch"] button')).toHaveText(settled.map((row: { epoch: number }) => new RegExp("^" + row.epoch + " ·")));
+    await expect(table.locator('td[data-label="Vote Boost"]').first()).toHaveText("920.5479452054796");
+    if (pending) await expect(page.getByText(/Epoch 17 .*Allocation pending/)).toBeVisible();
     else {
       const split = page.getByRole("heading", { name: "Base reward split · settled epoch 17", exact: true }).locator("..");
-      await expect(split.getByRole("listitem").filter({ hasText: "Direct stYFI" })).toContainText("70%");
-      await expect(split.getByRole("listitem").filter({ hasText: "stYFIx" })).toContainText("30%");
+      await expect(split.getByRole("listitem").filter({ hasText: "Direct stYFI" })).toContainText("70.0%");
+      await expect(split.getByRole("listitem").filter({ hasText: "stYFIx" })).toContainText("30.0%");
       const widths = await split.locator(".meter-track > span").evaluateAll(segments =>
         segments.map(segment => segment.clientWidth / segment.parentElement!.clientWidth));
       expect(widths).toHaveLength(2);

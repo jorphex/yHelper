@@ -309,3 +309,20 @@ test("Yield changes keeps TVL sorting available on mobile", async ({ page }) => 
   await page.getByRole("button", { name: /TVL/ }).first().click();
   await expect(first).toContainText("Vault 2");
 });
+
+test("Staking distinguishes zero rewards and labels the actual epoch start and history window", async ({ page }) => {
+  const snapshots = ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04", "2026-12-13"]
+    .map((observed_at, i) => ({ observed_at, combined_staked: i + 1 }));
+  const epochs = [{ epoch: 21, epoch_start: "2026-11-26T00:00:00Z", is_finalized: true, reward_total: 12, reward_styfi: 0 }];
+  await page.route("**/api/styfi?**", route => route.fulfill({ json: {
+    current_reward_state: { apr_reward_epoch: 21, styfi_current_reward: 0, styfix_current_reward: 0 },
+    series: { snapshots, epochs },
+  } }));
+  await page.goto("/styfi");
+  await page.getByRole("button", { name: "122d" }).click();
+  await expect(page.getByRole("slider")).toHaveAttribute("aria-valuemax", "4");
+  await expect(page.locator(".participation .plot-dates span")).toHaveText(["Nov 1", "Nov 15", "Nov 29", "Dec 13"]);
+  await page.getByRole("button", { name: "Epoch rewards" }).click();
+  await expect(page.locator(".epoch-heading")).toContainText("Started Nov 26");
+  await expect(page.getByText(/No base rewards allocated/)).toBeVisible();
+});

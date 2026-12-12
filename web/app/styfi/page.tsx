@@ -1,61 +1,19 @@
 "use client";
 
+import { useState } from "react";
+import { ActivityTime, Guide, ProductHeader, ShareBar, Stat } from "../components/product";
 import { StakingSourceNote } from "../components/source-notes";
-
-import { useMemo } from "react";
-import { explorerAddressUrl, explorerTxUrl, formatPct, formatUtcDateTime, shortHex } from "../lib/format";
-import { ShareMeter, TrendStrips } from "../components/visuals/panels";
-import { TableWrap } from "../components/table-wrap";
-import { KpiGridSkeleton, TableSkeleton } from "../components/skeleton";
+import { TrendStrips } from "../components/visuals/panels";
+import { ParticipationChart } from "../components/visuals/participation";
 import { DataLoadError } from "../components/error-state";
 import { useStYfiData } from "../hooks/use-styfi-data";
+import { explorerAddressUrl, explorerTxUrl, formatPct, formatUtcMonthDay, shortHex, shortTime } from "../lib/format";
 import { stakingAprBounds } from "../lib/staking-apr";
+import { EpochRewards } from "./epochs";
 
-const COMPACT_FORMATTERS = new Map<number, Intl.NumberFormat>();
-const NUMBER_FORMATTERS = new Map<number, Intl.NumberFormat>();
-const UTC_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", day: "2-digit", timeZone: "UTC" });
-
-function formatTokenCompact(value: number | null | undefined, symbol: string, digits = 1): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "n/a";
-  let fmt = COMPACT_FORMATTERS.get(digits);
-  if (!fmt) {
-    fmt = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: digits });
-    COMPACT_FORMATTERS.set(digits, fmt);
-  }
-  return `${fmt.format(value)} ${symbol}`;
-}
-
-function formatToken(value: number | null | undefined, symbol: string, digits = 2): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "n/a";
-  let fmt = NUMBER_FORMATTERS.get(digits);
-  if (!fmt) {
-    fmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: digits });
-    NUMBER_FORMATTERS.set(digits, fmt);
-  }
-  return `${fmt.format(value)} ${symbol}`;
-}
-
-function formatSignedToken(value: number | null | undefined, symbol: string, digits = 2): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "n/a";
-  const prefix = value > 0 ? "+" : "";
-  return `${prefix}${formatToken(value, symbol, digits)}`;
-}
-
-function formatUtcDate(value: string | null | undefined): string {
-  if (!value) return "n/a";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "n/a";
-  return UTC_DATE_FORMATTER.format(date);
-}
-
-function formatRollingSpan(start: string | null | undefined, end: string | null | undefined): string {
-  if (!start || !end) return "n/a";
-  const diffMs = new Date(end).getTime() - new Date(start).getTime();
-  if (!Number.isFinite(diffMs) || diffMs <= 0) return "n/a";
-  const diffHours = diffMs / (1000 * 60 * 60);
-  if (diffHours < 24) return `${diffHours.toFixed(1)}h`;
-  return `${(diffHours / 24).toFixed(1)}d`;
-}
+const amount = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const historyDays = 122;
+const yfi = (value?: number | null) => value == null ? "n/a" : amount.format(value);
 
 function addThousandsSeparators(rawDigits: string): string {
   const digits = rawDigits.replace(/^0+(?=\d)/, "") || "0";
@@ -82,313 +40,99 @@ function formatRawAmount(raw: string | null | undefined, decimals: number | null
 }
 
 export default function StYfiPage() {
-  const { data, isLoading, error, refetch } = useStYfiData({ days: 122, epochLimit: 12 });
+  const [view, setView] = useState("Participation");
+  const [days, setDays] = useState(30);
+  const { data, isLoading, error, refetch } = useStYfiData({ days: historyDays, epochLimit: 12 });
+  if (error && !data) return <DataLoadError onRetry={() => refetch()} />;
 
-  const rewardSymbol = data?.reward_token?.symbol?.trim() || "yvUSDC-1";
-  const summary = data?.summary ?? null;
-  const epochSeries = data?.series?.epochs ?? [];
-  const snapshotSeries = useMemo(() => data?.series?.snapshots ?? [], [data?.series?.snapshots]);
-  const recentActivity = data?.recent_activity ?? [];
-  const currentEpoch = summary?.reward_epoch ?? null;
-  const currentEpochStart = epochSeries.find((row) => row.epoch === currentEpoch)?.epoch_start;
-  const historySpan = formatRollingSpan(summary?.first_snapshot_at ?? null, summary?.latest_snapshot_at ?? null);
-  const hasNetFlow24h = summary?.net_flow_24h !== null && summary?.net_flow_24h !== undefined && Number.isFinite(summary.net_flow_24h);
-  const hasNetFlow7d = summary?.net_flow_7d !== null && summary?.net_flow_7d !== undefined && Number.isFinite(summary.net_flow_7d);
+  const state = data?.current_reward_state;
+  const apr = stakingAprBounds(state);
+  const summary = data?.summary;
+  const epoch = state?.epoch ?? summary?.reward_epoch;
+  const start = data?.series?.epochs?.find(row => row.epoch === epoch)?.epoch_start;
+  const updated = data?.freshness?.latest_snapshot_at;
+  const snapshots = data?.series?.snapshots ?? [];
+  const end = Date.parse(snapshots.at(-1)?.observed_at ?? "");
+  const hasOlderHistory = Date.parse(snapshots[0]?.observed_at ?? "") < end - 30 * 86400000;
+  const visible = snapshots.filter(row => Date.parse(row.observed_at ?? "") >= end - days * 86400000);
+  const activity = data?.recent_activity ?? [];
+  const sources = [
+    ["stYFI", "styfi_staked"],
+    ["Migrated veYFI", "migrated_yfi"],
+    ["Liquid lockers", "liquid_lockers_staked"],
+  ] as const;
 
-  const summaryItems = useMemo(() => {
-    const apr = stakingAprBounds(data?.current_reward_state);
-    const items = [
-      {
-        label: "Tracked participation",
-        value: formatTokenCompact(summary?.combined_staked ?? null, "YFI"),
-        hint: "stYFI underlying stake, liquid-locker capacity, and migrated veYFI.",
-      },
-      {
-        label: "Share of Supply",
-        value: formatPct(summary?.staked_share_supply ?? null, 2),
-        hint: `${formatToken(summary?.yfi_total_supply ?? null, "YFI", 0)} total supply`,
-      },
-      {
-        label: "stYFI APR range",
-        value: apr ? (
-          <dl className="staking-apr-endpoints">
-            <div><dt>Base APR</dt><dd>{formatPct(apr.base, 2)}</dd></div>
-            <div><dt>Max with Vote Boost</dt><dd>{formatPct(apr.max, 2)}</dd></div>
-          </dl>
-        ) : "Unavailable",
-        hint: Number.isFinite(data?.current_reward_state?.styfix_current_apr ?? null)
-          ? `stYFIx ${formatPct(data?.current_reward_state?.styfix_current_apr ?? null, 2)} APR`
-          : "Current reward rate",
-      },
-      {
-        label: "Net Flow 24h",
-        value: hasNetFlow24h ? formatSignedToken(summary?.net_flow_24h ?? null, "YFI") : "Not available yet",
-          hint: hasNetFlow24h
-          ? "Change between snapshots, not total stakes and unstakes"
-          : "Waiting for the next 24h comparison snapshot",
-      },
-      {
-        label: "Net Flow 7d",
-        value: hasNetFlow7d ? formatSignedToken(summary?.net_flow_7d ?? null, "YFI") : "Not available yet",
-          hint: hasNetFlow7d
-          ? "Compared with the snapshot seven days earlier"
-          : "Waiting for the next 7d comparison snapshot",
-      },
-    ];
-    return items;
-  }, [summary, data?.current_reward_state, hasNetFlow24h, hasNetFlow7d]);
-
-  const stakeTrendItems = useMemo(() => [
-    { id: "combined", label: "Total", points: snapshotSeries.map((r) => r.combined_staked), note: "Change since previous snapshot" },
-    { id: "styfi", label: "stYFI", points: snapshotSeries.map((r) => r.styfi_staked), note: "" },
-    { id: "styfix", label: "stYFIx", points: snapshotSeries.map((r) => r.styfix_staked), note: "Included in stYFI stake" },
-    { id: "liquid-lockers", label: "Liquid lockers", points: snapshotSeries.map((r) => r.liquid_lockers_staked), note: "Capacity recorded by stYFI" },
-    { id: "migrated-yfi", label: "Migrated veYFI", points: snapshotSeries.map((r) => r.migrated_yfi), note: "Balance recorded by stYFI" },
-  ], [snapshotSeries]);
-
-  const totalBaseReward = data?.current_reward_state?.styfi_current_reward;
-  const delegatedBaseReward = data?.current_reward_state?.styfix_current_reward;
-  const validBaseRewards = totalBaseReward != null && delegatedBaseReward != null
-    && Number.isFinite(totalBaseReward) && Number.isFinite(delegatedBaseReward)
-    && totalBaseReward >= delegatedBaseReward && delegatedBaseReward >= 0;
-  const rewardSegments = validBaseRewards && totalBaseReward > 0 ? [
-    { id: "styfi", label: "Direct stYFI", value: totalBaseReward - delegatedBaseReward },
-    { id: "styfix", label: "stYFIx", value: delegatedBaseReward, tone: "secondary" as const },
-  ].map(segment => ({ ...segment, note: `${formatPct(segment.value / totalBaseReward, 0)} of total` })) : [];
-
-  // Error state fallback - after all hooks
-  if (error && !data) {
-    return <DataLoadError onRetry={() => refetch()} />;
-  }
-
-  return (
-    <div>
-      {/* Header */}
-      <section className="page-header page-header-no-border staking-header">
-        <div>
-          <h1 className="page-title">
-            stYFI
-            <br />
-            <em className="page-title-accent">YFI staking rewards</em>
-          </h1>
-          <p className="page-description">
-            Current rewards and staking activity.
-          </p>
-          <div className="tab-bar-plain">
-            <a
-              href="https://styfi.yearn.fi"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="button button-primary"
-            >
-              Open stYFI
-            </a>
-          </div>
-        </div>
-
-      </section>
-
-      <StakingSourceNote state={data?.current_reward_state} />
-
-      {/* Summary KPIs - 5 cards */}
-      <section className="section section-lg">
-        {isLoading ? (
-          <div className="kpi-grid staking-summary">
-            <KpiGridSkeleton count={3} />
-          </div>
-        ) : (
-          <div className="kpi-grid staking-summary">
-            {[summaryItems[2], summaryItems[0], summaryItems[4]].map((item) => (
-              <div key={item.label} className="kpi-card">
-                <div className="kpi-label">{item.label}</div>
-                <div className="kpi-value">{item.value}</div>
-                {item.hint && <div className="kpi-hint text-tertiary text-xs">{item.hint}</div>}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <p className="explanation">Reward period · {currentEpoch != null ? `Epoch ${currentEpoch} · ` : ""}{currentEpochStart ? `Started ${formatUtcDate(currentEpochStart)} at 00:00 UTC. ` : ""}</p>
-      <p className="explanation">{data?.freshness?.latest_snapshot_at ? `Participation updated ${formatUtcDateTime(data.freshness.latest_snapshot_at)}.` : "Participation update time unavailable."}{(data?.freshness?.latest_snapshot_age_seconds ?? 0) > 3600 ? " Updates are delayed." : ""}</p>
-      <section className="detail-section">
-        <h2 className="detail-title">Participation</h2>
-        <div className="detail-body">
-          <div className="kpi-grid kpi-grid-2">{[summaryItems[1], summaryItems[3]].map((item) => <div className="kpi-card" key={item.label}><div className="kpi-label">{item.label}</div><div className="kpi-value">{item.value}</div><p>{item.hint}</p></div>)}</div>
-        </div>
-      </section>
-      {/* Reward Split */}
-      <section className="section section-lg">
-        <p className="section-note">APR uses settled rewards; the range reflects voting participation. stYFIx includes Vote Boost. Rewards in {rewardSymbol} shares.</p>
-        <ShareMeter
-          title={`Base reward split${data?.current_reward_state?.apr_reward_epoch != null ? ` · settled\u00a0epoch\u00a0${data.current_reward_state.apr_reward_epoch}` : ""}`}
-          segments={rewardSegments}
-          total={totalBaseReward}
-          valueFormatter={(value) => formatToken(value, rewardSymbol, 2)}
-          emptyText={validBaseRewards && totalBaseReward === 0
-            ? `No base rewards allocated (0 ${rewardSymbol}).`
-            : "Reward split is not available yet."}
-        />
-      </section>
-
-      {/* Stake Trend */}
-      <section className="section section-lg">
-        <div className="card-header">
-          <h2 className="card-title">Participation trend</h2>
-          <p className="card-description">{snapshotSeries.length} snapshots across {historySpan}</p>
-        </div>
-        <TrendStrips
-          title=""
-          items={stakeTrendItems.slice(0, 1)}
-          valueFormatter={(value) => formatTokenCompact(value, "YFI")}
-          deltaFormatter={(value) => formatSignedToken(value, "YFI", 2)}
-          columns={1}
-          emptyText="Snapshot history is not available yet."
-        />
-      </section>
-
-      <section className="detail-section"><h2 className="detail-title">Participation by component</h2><div className="detail-body">
-        <TrendStrips title="" items={stakeTrendItems.slice(1)} valueFormatter={(value) => formatTokenCompact(value, "YFI")} deltaFormatter={(value) => formatSignedToken(value, "YFI", 2)} columns={2} emptyText="Snapshot history is not available yet." />
-      </div></section>
-      <section className="detail-section"><h2 className="detail-title">Recent staking activity</h2><div className="detail-body">
-        <div className="card-header">
-          <div>
-            <p className="card-description">
-              Latest 10 actions.
-            </p>
-          </div>
-        </div>
-
-        <TableWrap className="styfi-evidence-table-wrap">
-          <table className="styfi-evidence-table" aria-label="Staking activity">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Product</th>
-                <th>Action</th>
-                <th>Amount</th>
-                <th>Account</th>
-                <th>Tx</th>
-              </tr>
-            </thead>
-            <tbody>
-              {isLoading ? (
-                <TableSkeleton rows={6} columns={6} />
-              ) : recentActivity.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="empty-state-row">
-                    Recent activity is not available yet.
-                  </td>
-                </tr>
-              ) : (
-                recentActivity.map((row) => {
-                  const chainId = row.chain_id ?? 1;
-                  const accountHref = row.user_account ? explorerAddressUrl(chainId, row.user_account) : null;
-                  const txHref = row.tx_hash ? explorerTxUrl(chainId, row.tx_hash) : null;
-                  const badgeClass =
-                    row.event_kind === "claim"
-                      ? "badge-claim"
-                      : row.event_kind === "withdraw"
-                        ? "badge-withdraw"
-                        : row.event_kind === "unstake"
-                          ? "badge-unstake"
-                          : "badge-stake";
-                  return (
-                    <tr key={`${row.tx_hash}-${row.product_type}-${row.event_kind}-${row.user_account}`}>
-                      <td data-label="Time" className="nowrap">{formatUtcDateTime(row.block_time ?? null)}</td>
-                      <td data-label="Product">{row.product_label ?? "Unknown"}</td>
-                      <td data-label="Action">
-                        <span className={`badge ${badgeClass}`}>
-                          {row.action_label ?? "Activity"}
-                        </span>
-                      </td>
-                      <td data-label="Amount" className="data-value">
-                        {formatRawAmount(row.amount_raw, row.amount_decimals, row.amount_symbol)}
-                      </td>
-                      <td data-label="Account">
-                        {accountHref ? (
-                          <a href={accountHref} target="_blank" rel="noopener noreferrer" className="external-link-inline">
-                            {shortHex(row.user_account)}
-                          </a>
-                        ) : (
-                          shortHex(row.user_account)
-                        )}
-                      </td>
-                      <td data-label="Tx" className="nowrap">
-                        {txHref ? (
-                          <a
-                            href={txHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="external-link-inline"
-                          >
-                            {shortHex(row.tx_hash)}
-                          </a>
-                        ) : (
-                          shortHex(row.tx_hash)
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-            </TableWrap>
-      </div></section>
-
-      {/* Epoch Detail Table */}
-      <section className="detail-section"><h2 className="detail-title">Epoch allocations and history</h2><div className="detail-body">
-        <div className="card-header">
-          <div>
-            <p className="card-description">
-              Staking includes stYFIx. Allocations finalize after each epoch.
-            </p>
-          </div>
-        </div>
-        <TableWrap className="styfi-evidence-table-wrap">
-          <table className="styfi-evidence-table" aria-label="Epoch allocations">
-            <thead>
-              <tr>
-                <th>Epoch</th>
-                <th>Status</th>
-                <th>Start</th>
-                <th className="numeric">Reward pot</th>
-                <th className="numeric">Staking</th>
-                <th className="numeric">Vote Boost</th>
-                <th className="numeric">Migrated veYFI</th>
-                <th className="numeric">Liquid lockers</th>
-              </tr>
-            </thead>
-            <tbody>
-              {isLoading ? (
-                <TableSkeleton rows={5} columns={8} />
-              ) : (
-                [...epochSeries].reverse().map((row) => {
-                  const isCurrent = row.epoch === currentEpoch;
-                  const allocation = (value: number | null | undefined) => row.is_finalized === true ? formatToken(value, rewardSymbol, 2) : row.is_finalized === false ? "Pending" : "Unavailable";
-                  return (
-                    <tr key={row.epoch ?? row.epoch_start ?? "epoch"}>
-                      <td data-label="Epoch">{row.epoch ?? "n/a"}</td>
-                      <td data-label="Status">
-                        <span className={isCurrent ? "badge badge-primary" : "badge"}>
-                          {isCurrent ? "Ongoing" : row.is_finalized === true ? "Finalized" : row.is_finalized === false ? "Pending" : "Unavailable"}
-                        </span>
-                      </td>
-                      <td data-label="Start">{formatUtcDate(row.epoch_start ?? null)}</td>
-                      <td data-label="Reward pot" className="data-value numeric">{formatToken(row.reward_total, rewardSymbol, 2)}</td>
-                      <td data-label="Staking" className="data-value numeric">{allocation(row.reward_styfi)}</td>
-                      <td data-label="Vote Boost" className="data-value numeric">{allocation(row.reward_vote_boost)}</td>
-                      <td data-label="Migrated veYFI" className="data-value numeric">{allocation(row.reward_veyfi)}</td>
-                      <td data-label="Liquid lockers" className="data-value numeric">{allocation(row.reward_liquid_lockers)}</td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </TableWrap>
-      </div></section>
+  return <div className="product-view">
+    <ProductHeader title="stYFI">
+      {apr ? <>
+        <Stat label="stYFI base APR">{formatPct(apr.base)}</Stat>
+        <Stat label="Max with Vote Boost">{formatPct(apr.max)}</Stat>
+        <Stat label="stYFIx APR">{formatPct(state?.styfix_current_apr)}</Stat>
+      </> : <Stat label="stYFI APR">{isLoading ? "Loading…" : "Unavailable"}</Stat>}
+    </ProductHeader>
+    <nav className="product-tabs" aria-label="Staking views">
+      {["Participation", "Epoch rewards", "Activity"].map(label => <button key={label} aria-pressed={view === label} onClick={() => setView(label)}>{label}</button>)}
+      <a className="product-action" href="https://styfi.yearn.fi" target="_blank" rel="noopener noreferrer">Open stYFI ↗</a>
+    </nav>
+    <StakingSourceNote state={state} />
+    <div className="product-tools">
+      <span>Epoch {epoch ?? "n/a"}{start && ` · Started ${formatUtcMonthDay(start)}`}</span>
+      {updated && <span>Updated {formatUtcMonthDay(updated)}, {shortTime(updated)}</span>}
+      {(data?.freshness?.latest_snapshot_age_seconds ?? 0) > 3600 && <span>Participation updates delayed</span>}
+      <Guide label="APR guide">APR uses settled rewards{state?.apr_reward_epoch != null && ` from epoch ${state.apr_reward_epoch}`}. Voting participation determines Vote Boost. The stYFIx rate includes its boost.</Guide>
     </div>
-  );
+    {view === "Participation" && <section className="product-surface split-panel staking-panel">
+      <div>
+        <div className="product-tools">
+          <h2>Tracked participation</h2>
+          <div className="switches" role="group" aria-label="Participation range">
+            {(hasOlderHistory ? [7, 30, historyDays] : [7, 30]).map(n => <button key={n} aria-pressed={days === n} onClick={() => setDays(n)}>{n}d</button>)}
+          </div>
+        </div>
+        <div className="plot-value">{yfi(summary?.combined_staked)} <small>YFI · {formatPct(summary?.staked_share_supply)} of supply</small></div>
+        {isLoading ? "Loading…" : <ParticipationChart key={days} snapshots={visible} />}
+      </div>
+      <div>
+        <h2>Participation by source</h2>
+        <p>{yfi(summary?.yfi_total_supply)} YFI total supply</p>
+        <div className="staking-shares">{sources.map(([label, key]) => {
+          const value = summary?.[key];
+          return <div key={key}>
+            <div className="plot-caption">{label}<span className="data-value">{yfi(value)} YFI</span></div>
+            <ShareBar share={summary?.combined_staked && value != null ? value / summary.combined_staked : null} />
+            {label === "stYFI" && summary?.styfix_staked != null && <small>Includes {yfi(summary.styfix_staked)} YFI in stYFIx</small>}
+          </div>;
+        })}</div>
+        {summary?.net_flow_7d != null && <p>7d net flow · {summary.net_flow_7d > 0 ? "+" : ""}{yfi(summary.net_flow_7d)} YFI</p>}
+        <Guide label="Source history">
+          <TrendStrips title="Participation by source" items={[...sources, ["stYFIx", "styfix_staked"] as const].map(([label, key]) => ({
+            id: key, label, points: visible.map(row => row[key]), note: label === "stYFIx" ? "Included in stYFI" : "",
+          }))} valueFormatter={value => yfi(value) + " YFI"} deltaFormatter={value => (value > 0 ? "+" : "") + yfi(value) + " YFI"} />
+        </Guide>
+      </div>
+    </section>}
+    {view === "Epoch rewards" && (data ? <EpochRewards data={data} /> : "Loading…")}
+    {view !== "Epoch rewards" && <section>
+      <div className="product-tools">
+        <h2>{view === "Participation" ? "Recent activity" : "Staking activity"}</h2>
+        {view === "Participation" && activity.length > 3 && <button className="button-reset text-action" onClick={() => setView("Activity")}>View all activity</button>}
+      </div>
+      <table className="product-table staking-activity" aria-label="Staking activity">
+        <thead><tr><th>UTC</th><th>Product</th><th>Action</th><th className="numeric">Amount</th><th>Account</th><th>Transaction</th></tr></thead>
+        <tbody>{activity.slice(0, view === "Participation" ? 3 : undefined).map((row, i) => {
+          const account = row.user_account && explorerAddressUrl(row.chain_id ?? 1, row.user_account);
+          const tx = row.tx_hash && explorerTxUrl(row.chain_id ?? 1, row.tx_hash);
+          return <tr key={row.tx_hash + ":" + i}>
+            <td><ActivityTime value={row.block_time} previous={activity[i - 1]?.block_time} /></td>
+            <td><strong>{row.product_label || "Unknown"}</strong></td>
+            <td>{row.action_label || "Activity"}</td>
+            <td className="numeric">{formatRawAmount(row.amount_raw, row.amount_decimals, row.amount_symbol)}</td>
+            <td><small className="mobile-control">Account</small>{account ? <a aria-label={`Account ${row.user_account}`} href={account} target="_blank" rel="noreferrer">{shortHex(row.user_account)}</a> : shortHex(row.user_account)}</td>
+            <td><small className="mobile-control">Transaction</small>{tx ? <a aria-label={`Transaction ${row.tx_hash}`} href={tx} target="_blank" rel="noreferrer">{shortHex(row.tx_hash)}</a> : shortHex(row.tx_hash)}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+      {!activity.length && <p>{isLoading ? "Loading…" : "Recent activity is not available yet."}</p>}
+    </section>}
+  </div>;
 }

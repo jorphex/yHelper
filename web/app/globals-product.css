@@ -255,6 +255,66 @@
   .movers td.numeric { font-size: 13px; }
   .movers .th-button { font-size: 12px; }
 }
+.bar-chart { margin: 12px 0 36px 46px; height: 160px; position: relative; }
+.bar-chart ul { list-style: none; display: flex; height: 100%; }
+.bar-chart li { flex: 1; min-width: 0; }
+.bar-chart button { display: flex; position: relative; flex-direction: column; justify-content: flex-end; align-items: center; width: 100%; height: 100%; font-size: 13px; }
+.bar-chart i { background: var(--plot); opacity: .7; width: 55%; max-width: 38px; }
+.bar-chart button:is(:hover,[aria-pressed="true"]) i { opacity: 1; background: var(--yearn-link); }
+.bar-chart button[aria-pressed="true"] { color: var(--text-primary); font-weight: 700; }
+.bar-chart small { position: absolute; top: calc(100% + 8px); font-size: 13px; white-space: nowrap; }
+.staking-shares { margin-top: 16px; }
+.staking-shares .plot-caption { margin: 15px 0 6px; }
+.staking-shares .data-value { white-space: nowrap; color: var(--text-primary); }
+.staking-panel .plot-value { margin: 12px 0 4px; }
+.staking-panel p { margin-top: 12px; font-size: 14px; }
+.staking-panel .meter-panel { padding: 0; }
+.staking-panel .meter-track { border-radius: 0; }
+.staking-panel .trend-strip-line { stroke: var(--plot); }
+.staking-panel .guide-trigger { font-size: var(--text-sm); }
+.product-tools .button-reset.text-action { color: var(--yearn-link); min-height: 40px; }
+.product-tools .switches:first-child { margin-left: 0; }
+.epoch-history { padding: 26px 32px; }
+.epoch-history .expanded-data { margin-top: 12px; }
+.epoch-heading { margin-bottom: 16px; }
+.epoch-heading strong { font-size: 20px; }
+.staking-panel .product-tools { padding: 0; min-height: 32px; }
+.staking-panel .switches { gap: 16px; }
+.staking-activity .numeric { white-space: normal; overflow-wrap: anywhere; }
+.staking-activity td { font-size: 14px; }
+@media (max-width: 1024px) {
+  .staking-panel, .staking-panel .data-value { font-size: 14px; }
+}
+@media (max-width: 800px) {
+  .epoch-history { padding: 16px 8px; }
+  .bar-chart { margin-left: 36px; height: 130px; }
+  .bar-chart small, .bar-chart .plot-rule span { font-size: 12px; }
+  .bar-chart .plot-rule span { right: calc(100% + 4px); }
+  .product-tabs .product-action { position: absolute; top: 22px; right: 0; }
+  .product-view { position: relative; }
+  .staking-panel .product-tools { gap: 4px; }
+  .staking-panel .switches { gap: 10px; }
+  .staking-activity thead, .epoch-values thead { display: none; }
+  .staking-activity, .staking-activity tbody, .epoch-values, .epoch-values tbody { display: block; }
+  .staking-activity tr, .epoch-values tr { display: grid; grid-template-columns: auto auto; gap: 8px; padding-block: 14px; border-bottom: var(--rule); }
+  .product-table:is(.staking-activity,.epoch-values) td { height: auto; border: 0; padding: 0; font-size: 13px; white-space: normal; overflow-wrap: anywhere; }
+  .staking-activity td:nth-child(even) { text-align: right; }
+  .epoch-values tr { grid-template-columns: 1fr; }
+  .epoch-values td { display: flex; justify-content: space-between; }
+  .epoch-values td::before { content: attr(data-label); font-family: var(--font-sans); color: var(--text-secondary); }
+}
+@media (forced-colors: active) {
+  .bar-chart i { forced-color-adjust: none; background: CanvasText; }
+  .bar-chart button[aria-pressed="true"] i { background: Highlight; }
+}
+.epoch-values td.numeric { overflow-wrap: anywhere; white-space: normal; max-width: 16vw; }
+.epoch-values td:first-child { min-width: 104px; }
+@media (max-width: 800px) {
+  .epoch-values td.numeric { max-width: none; }
+  .epoch-values td::before { text-align: left; }
+  .product-stats dd { overflow-wrap: anywhere; }
+  .product-stats > div { min-width: 0; }
+}
 .sr-only {
   position: absolute !important;
   width: 1px !important;
