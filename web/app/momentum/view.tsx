@@ -5,11 +5,11 @@ import { VaultSourceNote } from "../components/source-notes";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { KpiGridSkeleton, TableSkeleton } from "../components/skeleton";
+import { TableSkeleton } from "../components/skeleton";
 import { MarketFilter } from "../components/market-filter";
+import { ProductHeader, Stat } from "../components/product";
 import { MarketModeNav } from "../components/market-mode-nav";
 import { ScatterPlot } from "../components/visuals/charts";
-import { ShareMeter } from "../components/visuals/panels";
 import { CHANGE_WINDOWS, changesOptions } from "../hooks/use-changes-data";
 import { formatPct, formatPercentagePoints, formatRelativeAge, formatUsd, yearnVaultUrl } from "../lib/format";
 import { marketScope, UNIVERSE_VALUES, universeLabel } from "../lib/universe";
@@ -50,19 +50,15 @@ export function ChangesView() {
   const riserTvl = summary?.riser_tvl_usd ?? 0;
   const fallerTvl = summary?.faller_tvl_usd ?? 0;
   const neutralTvl = Math.max(0, totalTvl - riserTvl - fallerTvl);
-  const breadthByVault = [
-    { id: "rising", label: "Strengthening", value: summary?.riser_vaults ?? 0, note: compared ? `${formatPct((summary?.riser_vaults ?? 0) / compared, 0)} of comparable` : "n/a", tone: "positive" as const },
-    { id: "falling", label: "Weakening", value: summary?.faller_vaults ?? 0, note: compared ? `${formatPct((summary?.faller_vaults ?? 0) / compared, 0)} of comparable` : "n/a", tone: "warning" as const },
-    { id: "flat", label: "Unchanged", value: summary?.flat_vaults ?? 0, note: "No measured window change", tone: "muted" as const },
-  ];
-  const breadthByTvl = [
-    { id: "rising-tvl", label: "Strengthening TVL", value: riserTvl, note: totalTvl ? `${formatPct(riserTvl / totalTvl, 0)} of compared TVL` : "n/a", tone: "positive" as const },
-    { id: "falling-tvl", label: "Weakening TVL", value: fallerTvl, note: totalTvl ? `${formatPct(fallerTvl / totalTvl, 0)} of compared TVL` : "n/a", tone: "warning" as const },
-    { id: "flat-tvl", label: "Unchanged TVL", value: neutralTvl, note: "No measured window change", tone: "muted" as const },
+  const breadth = [
+    { label: "Strengthening", count: summary?.riser_vaults ?? 0, tvl: riserTvl, tone: "positive" },
+    { label: "Weakening", count: summary?.faller_vaults ?? 0, tvl: fallerTvl, tone: "warning" },
+    { label: "Unchanged", count: summary?.flat_vaults ?? 0, tvl: neutralTvl, tone: "muted" },
   ];
 
   const moverRows = [...(data?.movers?.risers ?? []), ...(data?.movers?.fallers ?? [])];
   const newestMetricAge = ageLabel(data?.freshness?.newest_comparison_age_seconds);
+  const sharedAge = Boolean(newestMetricAge) && moverRows.every(row => ageLabel(row.age_seconds) === newestMetricAge);
   const currentComparisons = data?.freshness?.current_comparisons;
   const trackedComparisons = data?.freshness?.tracked_comparisons;
   const currentScopeNote = [
@@ -74,39 +70,50 @@ export function ChangesView() {
 
   return (
     <div className="markets-surface">
-      <section className="page-header page-header-no-border">
-        <h1 className="page-title">Vault research<br /><em className="page-title-accent">Yield changes</em></h1>
-        <p className="page-description">Realized yield compared with the preceding period.</p>
-        <MarketModeNav active="changes" />
-        <VaultSourceNote source={data?.source_freshness} />
-      </section>
-      <section className="section section-md"><div className="card market-filter-panel"><div className="filter-grid">
-        <label><span className="filter-label">Window</span><select className="filter-control" value={query.window} onChange={(event) => updateQuery({ window: event.target.value })}><option value="24h">24 hours vs prior 24 hours</option><option value="7d">7 days vs prior 7 days</option><option value="30d">30 days vs prior 30 days</option></select></label>
+      <ProductHeader title="Vault research">
+        {summary && <>
+          <Stat label="Compared TVL">{formatUsd(totalTvl)}</Stat>
+          <Stat label="TVL-weighted change">{formatPercentagePoints(summary.tvl_weighted_delta)}</Stat>
+        </>}
+      </ProductHeader>
+      <MarketModeNav active="changes" />
+      <VaultSourceNote source={data?.source_freshness} />
+      <section className="product-controls change-filters">
+        <label><span className="filter-label">Window</span><select aria-label="Window" className="filter-control" value={query.window} onChange={(event) => updateQuery({ window: event.target.value })}><option value="24h">24 hours vs prior 24 hours</option><option value="7d">7 days vs prior 7 days</option><option value="30d">30 days vs prior 30 days</option></select></label>
         <MarketFilter market={query.market} universe={query.universe} minTvl={query.minTvl} onChange={(market) => updateQuery({ market })} />
-        <label><span className="filter-label">Vault set</span><select className="filter-control" value={query.universe} onChange={(event) => updateQuery({ universe: event.target.value, min_tvl: null, min_points: null })}>{UNIVERSE_VALUES.map((universe) => <option key={universe} value={universe}>{universeLabel(universe)}</option>)}</select></label>
-      </div></div></section>
+        <label><span className="filter-label">Vault set</span><select aria-label="Vault set" className="filter-control" value={query.universe} onChange={(event) => updateQuery({ universe: event.target.value, min_tvl: null, min_points: null })}>{UNIVERSE_VALUES.map((universe) => <option key={universe} value={universe}>{universeLabel(universe)}</option>)}</select></label>
+      </section>
 
+      <div className="product-tools">
+        <h2>{comparisonLabel(query.window)}</h2>
+        {summary && <span>{compared} of {summary.vaults_eligible ?? 0} eligible vaults compared</span>}
+        {currentScopeNote && <span>{currentScopeNote}</span>}
+      </div>
       <section className="section section-lg">
         {isLoading ? <table className="decision-table" aria-label="Loading yield changes"><tbody><TableSkeleton rows={8} columns={6} /></tbody></table> : <>
-          <MoverTable title="Yield increased" direction="strengthening" rows={data?.movers?.risers ?? []} universe={query.universe} market={query.market} window={query.window} compact={compact} />
-          <MoverTable title="Yield decreased" direction="weakening" rows={data?.movers?.fallers ?? []} universe={query.universe} market={query.market} window={query.window} compact={compact} />
+          <MoverTable title="Yield increased" direction="strengthening" rows={data?.movers?.risers ?? []} universe={query.universe} market={query.market} window={query.window} compact={compact} sharedAge={sharedAge} />
+          <MoverTable title="Yield decreased" direction="weakening" rows={data?.movers?.fallers ?? []} universe={query.universe} market={query.market} window={query.window} compact={compact} sharedAge={sharedAge} />
         </>}
       </section>
-      <section className="detail-section"><h2 className="detail-title">Across vaults</h2><div className="detail-body">
-      <section className="section section-lg analysis-scope" aria-labelledby="current-comparison-title">
-        <div className="card-header"><div><div className="scope-label">Selected comparison</div><h2 className="card-title" id="current-comparison-title">{comparisonLabel(query.window)}</h2>{currentScopeNote ? <p className="card-description">{currentScopeNote}</p> : null}</div></div>
-        {isLoading ? <KpiGridSkeleton count={3} /> : <div className="kpi-grid kpi-grid-3">
-          <div className="kpi-card"><div className="kpi-label">Comparable vaults</div><div className="kpi-value">{compared}</div><div className="kpi-hint">{summary?.vaults_eligible ?? 0} eligible</div></div>
-          <div className="kpi-card"><div className="kpi-label">Compared TVL</div><div className="kpi-value">{formatUsd(totalTvl)}</div></div>
-          <div className="kpi-card"><div className="kpi-label">TVL-weighted change</div><div className={`kpi-value ${(summary?.tvl_weighted_delta ?? 0) >= 0 ? "text-positive" : "text-negative"}`}>{formatPercentagePoints(summary?.tvl_weighted_delta)}</div></div>
-        </div>}
+      <section className="detail-section"><h2 className="detail-title">Across vaults</h2>
+        {compared > 0 && <>
+          {(["count", "tvl"] as const).map(key => {
+            const total = key === "count" ? compared : totalTvl;
+            return total > 0 && <div className="breadth" key={key}>{key === "count" ? "Vaults" : "TVL"}
+              <div className="meter-track" aria-hidden="true">{breadth.map(item => <span key={item.label} className={`meter-segment tone-${item.tone}`} style={{ width: item[key] / total * 100 + "%" }} />)}</div>
+            </div>;
+          })}
+          <table className="product-table" aria-label="Yield direction">
+            <thead><tr><th>Direction</th><th className="numeric">Vaults</th><th className="numeric">TVL</th></tr></thead>
+            <tbody>{breadth.map(item => <tr key={item.label}>
+              <td><span className={`meter-dot tone-${item.tone}`} /> {item.label}</td>
+              <td className="numeric">{item.count}<small>{formatPct(item.count / compared, 0)}</small></td>
+              <td className="numeric">{formatUsd(item.tvl)}{totalTvl > 0 && <small>{formatPct(item.tvl / totalTvl, 0)}</small>}</td>
+            </tr>)}</tbody>
+          </table>
+        </>}
       </section>
-
-      <section className="section section-lg"><div className="card-header"><div><h2 className="card-title">Change by vault and TVL</h2></div></div><div className="cols-2"><ShareMeter title="By vaults" segments={breadthByVault} total={compared} valueFormatter={(value) => String(value ?? 0)} /><ShareMeter title="By TVL" segments={breadthByTvl} total={totalTvl} valueFormatter={formatUsd} /></div></section>
-
-      <section className="section section-lg market-scatter"><div className="card-header"><div><h2 className="card-title">Yield vs change</h2></div></div><ScatterPlot title={`Current yield against ${query.window} change`} xLabel={`${query.window} change`} yLabel={`Current ${query.window} APY`} points={moverRows.filter((row) => row.delta_apy != null && row.realized_apy_window != null).map((row) => ({ id: `${row.chain_id}:${row.vault_address}`, x: row.delta_apy, y: row.realized_apy_window, size: row.tvl_usd, tone: (row.delta_apy ?? 0) > 0 ? "positive" : "negative", href: yearnVaultUrl(row.chain_id, row.vault_address), tooltip: `${row.symbol ?? row.vault_address}\nChange: ${formatPercentagePoints(row.delta_apy)}\nCurrent: ${formatPct(row.realized_apy_window)}\nTVL: ${formatUsd(row.tvl_usd)}` }))} xFormatter={(value) => formatPercentagePoints(value, 1)} yFormatter={(value) => formatPct(value, 1)} /><p className="muted viz-legend">Bubble size: TVL. Select a vault to open it.</p></section>
-
-      </div></section>
+      <section className="section section-lg market-scatter"><ScatterPlot title={`Current yield against ${query.window} change`} xLabel={`${query.window} change`} yLabel={`Current ${query.window} APY`} points={moverRows.filter((row) => row.delta_apy != null && row.realized_apy_window != null).map((row) => ({ id: `${row.chain_id}:${row.vault_address}`, x: row.delta_apy, y: row.realized_apy_window, size: row.tvl_usd, tone: (row.delta_apy ?? 0) > 0 ? "positive" : "negative", href: yearnVaultUrl(row.chain_id, row.vault_address), tooltip: `${row.symbol ?? row.vault_address}\nChange: ${formatPercentagePoints(row.delta_apy)}\nCurrent: ${formatPct(row.realized_apy_window)}\nTVL: ${formatUsd(row.tvl_usd)}` }))} xFormatter={(value) => formatPercentagePoints(value, 1)} yFormatter={(value) => formatPct(value, 1)} /><p className="muted viz-legend">Bubble size reflects TVL. Select a vault to open it.</p></section>
 
 
     </div>

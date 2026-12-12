@@ -33,7 +33,7 @@ export function MarketFilter({
   return (
     <label>
       <span className="filter-label">Market</span>
-      <select className="filter-control" value={market} onChange={(event) => onChange(event.target.value as MarketKind)}>
+      <select aria-label="Market" className="filter-control" value={market} onChange={(event) => onChange(event.target.value as MarketKind)}>
         {MARKET_VALUES.map((value) => {
           const count = counts.get(value) ?? 0;
           return (

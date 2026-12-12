@@ -209,8 +209,8 @@ test("Research discloses upstream cache age and links only matched vault assessm
   await expect(page.getByText(/Vault data delayed/)).toBeVisible();
   await expect(page.getByRole("link", { name: /Risk assessment/ })).toHaveCount(1);
   await expect(page.getByRole("link", { name: /Risk assessment for yvUSDC-1/ })).toHaveAttribute("href", /yearn-yvusdc/);
-  await expect(page.getByRole("table", { name: "Vault comparison" }).locator("tbody tr td:last-child"))
-    .toHaveText(["↑ +1.00 pp", "↓ −2.00 pp", "→ 0.00 pp", "n/a"]);
+  await expect(page.getByRole("table", { name: "Vault comparison" }).locator("tbody tr td:nth-child(6)"))
+    .toHaveText(["+1.00 pp", "−2.00 pp", "0.00 pp", "n/a"]);
 });
 
 test("Flex renders known activity amounts alongside unknown events and missing amounts", async ({ page }) => {
@@ -297,4 +297,15 @@ test("WETH capacity follows its asset and lender rates are labelled as expected"
   expect(popup.x + popup.width).toBeLessThanOrEqual(bounds.x + bounds.width + 1);
   await expect(capacity.locator(".sr-only")).toContainText("idle WETH");
   await expect(page.getByRole("region", { name: "Rates", exact: true }).locator(".flex-chart-axis-inset")).toHaveText(["0%"]);
+});
+
+test("Yield changes keeps TVL sorting available on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  const risers = [1, 2].map(n => ({ ...vault, symbol: "Vault " + n, vault_address: "0x" + String(n).repeat(40), tvl_usd: n * 1e6, delta_apy: .1 / n }));
+  await page.route("**/api/changes?**", route => route.fulfill({ json: { movers: { risers, fallers: [] } } }));
+  await page.goto("/markets?view=changes");
+  const first = page.locator(".movers").first().locator("tbody tr").first();
+  await expect(first).toContainText("Vault 1");
+  await page.getByRole("button", { name: /TVL/ }).first().click();
+  await expect(first).toContainText("Vault 2");
 });

@@ -33,26 +33,22 @@ export function TvlTreemap({
   title,
   chains,
   categories,
-  tokens,
 }: {
   title: string;
   chains: BreakdownRow[];
   categories: BreakdownRow[];
-  tokens: BreakdownRow[];
 }) {
   const { ref, isInView } = useInViewOnce<HTMLElement>();
   const [hoveredSegment, setHoveredSegment] = useState<{ id: string; text: string; x: number; y: number } | null>(null);
   const width = 820;
   const topChains = topWithRemainder(chains, 6, { category: "Other chains" });
   const topMarkets = topWithRemainder(categories, 6, { category: "Other markets" });
-  const topTokens = topWithRemainder(tokens, 8, { token_symbol: "Other assets" });
   const groups = [
     { key: "chain", label: "Chain", color: "rgba(100, 150, 255, 0.78)", rows: topChains, text: (row: DisplayRow) => row.isRemainder ? row.category || "Other chains" : chainLabel(row.chain_id) },
     { key: "market", label: "Market", color: "rgba(100, 200, 180, 0.7)", rows: topMarkets, text: (row: DisplayRow) => row.category || "unknown" },
-    { key: "token", label: "Token", color: "rgba(180, 120, 220, 0.72)", rows: topTokens, text: (row: DisplayRow) => row.token_symbol || "unknown" },
   ];
   const validGroups = groups.filter((group) => group.rows.length > 0);
-  const height = validGroups.length === 2 ? 118 : 168;
+  const height = validGroups.length * 59;
   if (validGroups.length === 0) {
     return (
       <section className="viz-panel">

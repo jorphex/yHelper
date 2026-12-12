@@ -19,7 +19,7 @@ async function sources(page: Page, failed?: string) {
 }
 
 for (const scenario of [
-  { view: "structure", failed: "discover", heading: "Selected vault set" },
+  { view: "structure", failed: "discover", heading: "Underlying assets" },
   { view: "vaults", failed: "composition", heading: "Vault comparison" },
 ]) {
   test(`${scenario.view} stays usable when background ${scenario.failed} fails`, async ({ page }, testInfo) => {
@@ -66,11 +66,11 @@ for (const width of [1440, 390]) {
     const durations: number[] = [];
     const start = Date.now();
     await page.locator("select").filter({ has: page.locator('option[value="30d"]') }).selectOption("30d");
-    await expect(page.locator(".kpi-card").filter({ hasText: "Comparable vaults" }).locator(".kpi-value")).toHaveText("30");
+    await expect(page.getByText("30 of 30 eligible vaults compared")).toBeVisible();
     durations.push(Date.now() - start);
     await expect(page).toHaveURL(/window=30d/);
     const nav = page.getByRole("navigation", { name: "Vault research views" });
-    for (const [link, heading] of [["Composition", "Selected vault set"], ["Find a vault", "Vault comparison"]]) {
+    for (const [link, heading] of [["Composition", "Underlying assets"], ["Find a vault", "Vault comparison"]]) {
       const started = Date.now();
       await nav.getByRole("link", { name: link, exact: true }).focus();
       await page.keyboard.press("Enter");
@@ -80,11 +80,11 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveURL(/market=stablecoins/);
     }
     await page.goBack();
-    await expect(page.getByRole("heading", { name: "Selected vault set", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Underlying assets", exact: true })).toBeVisible();
     await page.goBack();
     await expect(page.getByRole("heading", { name: "30 days vs preceding 30 days", exact: true })).toBeVisible();
     await page.goForward();
-    await expect(page.getByRole("heading", { name: "Selected vault set", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Underlying assets", exact: true })).toBeVisible();
     expect(serverNavigations).toBe(0);
     expect(requests.length - warmRequests).toBe(0);
     expect(durations.every(duration => duration < 1000)).toBe(true);
@@ -97,7 +97,7 @@ for (const width of [1440, 390]) {
 
 test("Research deep links and legacy redirects retain the selected view and filters", async ({ page }, testInfo) => {
   await sources(page);
-  for (const [view, heading] of [["structure", "Selected vault set"], ["changes", "7 days vs preceding 7 days"], ["vaults", "Vault comparison"]]) {
+  for (const [view, heading] of [["structure", "Underlying assets"], ["changes", "7 days vs preceding 7 days"], ["vaults", "Vault comparison"]]) {
     await page.goto(`/markets?view=${view}&universe=raw&market=stablecoins`);
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
     await page.reload();
