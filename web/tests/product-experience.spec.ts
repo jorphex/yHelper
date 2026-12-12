@@ -109,6 +109,7 @@ test("Reports shows verified calendar weeks and native cycles, including zero de
   const weeks = page.getByRole("list", { name: "yLocker rewards, Thu to Thu UTC" }).getByRole("listitem");
   await expect(weeks).toHaveCount(1);
   await expect(weeks.first()).toHaveAttribute("aria-label", /Nov 12.*Total 0 crvUSD/);
+  await page.getByRole("button", { name: "Locker cycles" }).click();
   const nativeCycles = page.locator(".ylocker-cycles-table tbody tr");
   await expect(nativeCycles).toHaveCount(1);
   await expect(nativeCycles.first()).toContainText("Week 2");
@@ -122,12 +123,15 @@ test("Reports find a named vault and show exact accounting without rounding", as
     recent: [{ chain_id: 1, block_time: "2026-09-05T05:00:00Z", tx_hash: transaction, log_index: 0, vault_address: address, vault_symbol: "Needle", token_symbol: "TEST", token_decimals: 18, strategy_address: address, report_type: "realized_result", gain: "1234567890123456789", loss: "1", fee_assets: "123456789012345678", refund_assets: "0", debt_after: "900719925474099312345678901234567890" }],
   } }));
   await page.goto("/reports");
+  await expect(page.getByText("No matching reports")).toBeVisible();
+  await page.getByRole("combobox", { name: "History" }).selectOption("90");
   await expect(page.locator("#report-vault-options option")).toHaveCount(1);
   await page.getByRole("combobox", { name: "Find a vault by name or address" }).fill("Needle");
   await page.getByRole("button", { name: "Find", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`vault_address=${address}`));
   await expect(page).toHaveURL(/chain_id=1/);
-  const evidence = page.getByRole("table", { name: "Vault strategy reports" }).locator("tbody tr").first();
+  await page.getByRole("button", { name: /Accounting for Needle/ }).click();
+  const evidence = page.getByRole("table", { name: "Vault strategy reports" }).locator(".expanded-cell");
   await expect(evidence).toContainText("1.234567890123456789 TEST");
   await expect(evidence).toContainText("0.000000000000000001 TEST");
   await expect(evidence).toContainText("900,719,925,474,099,312.34567890123456789 TEST");
@@ -299,6 +303,36 @@ test("WETH capacity follows its asset and lender rates are labelled as expected"
   await expect(page.getByRole("region", { name: "Rates", exact: true }).locator(".flex-chart-axis-inset")).toHaveText(["0%"]);
 });
 
+test("Vault reports group only matching units and UTC minutes and keep individual amounts", async ({ page }) => {
+  const row = { chain_id: 1, block_time: "2026-12-12T06:00:12Z", vault_address: address, vault_symbol: "Needle",
+    token_symbol: "USDC", token_decimals: 6, strategy_address: address, tx_hash: transaction,
+    gain: "1234567", loss: "0", fee_assets: "0", refund_assets: "0", debt_after: "0" };
+  const recent = [
+    { ...row, log_index: 1 },
+    { ...row, log_index: 2, gain: "0", loss: "100000", fee_assets: null },
+    { ...row, log_index: 3, token_symbol: "WETH" },
+    { ...row, log_index: 4, block_time: "2026-12-12T05:59:59Z" },
+    { ...row, log_index: 5, block_time: "2026-12-10T05:59:59Z" },
+  ];
+  await page.route("**/api/reports?**", route => route.fulfill({ json: { recent, trailing_24h: { report_count: 4 } } }));
+  await page.goto("/reports");
+  const rows = page.getByRole("table", { name: "Vault strategy reports" }).locator("tbody tr");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("+2.3691 USDC");
+  await expect(rows.first()).toContainText("n/a");
+  await rows.first().getByRole("link").click();
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText("+1.1346 USDC");
+  await page.getByRole("button", { name: /2 reports at/ }).click();
+  await expect(rows).toHaveCount(5);
+  await rows.nth(1).getByRole("button", { name: /Accounting/ }).click();
+  await expect(rows.nth(2)).toContainText("1.234567 USDC");
+  await page.getByRole("button", { name: "By report" }).click();
+  await expect(rows).toHaveCount(4);
+  await page.getByRole("combobox", { name: "History" }).selectOption("90");
+  await expect(rows).toHaveCount(5);
+});
+
 test("Loop carry compares signed spreads on desktop and keeps exact figures on mobile", async ({ page }) => {
   const rows = [.07, .02].map((apr, index) => ({
     status: "active", label: "Pair " + index, addresses: { market: "0x" + String(index + 1).repeat(40) },
@@ -324,6 +358,28 @@ test("Loop carry compares signed spreads on desktop and keeps exact figures on m
   await expect(table.locator('tr[aria-current="true"]')).toContainText("Pair 0");
   await page.getByRole("button", { name: "5×" }).click();
   await expect(page.getByRole("table", { name: "Loop carry comparison at 5x" })).toContainText("19.00%");
+});
+
+test("Selecting a different UTC week closes previous evidence and keeps native events separate", async ({ page }) => {
+  const products = [{ product: "ycrv", value_crvusd_at_deposit: 3, event_count: 1 }, { product: "yyb", value_crvusd_at_deposit: 0, event_count: 0 }];
+  const week = { products, status: "finalized", history_complete: true, total_crvusd_at_deposit: 3 };
+  const first = "2026-11-05T00:00:00Z", second = "2026-11-12T00:00:00Z", end = "2026-11-19T00:00:00Z";
+  const events = [first, second].map((block_time, log_index) => ({ block_time, log_index, tx_hash: transaction, value_crvusd_at_deposit: 3, pps_at_deposit: 1, reward_shares: 3 }));
+  await page.route("**/api/ylockers/rewards?**", route => route.fulfill({ json: {
+    freshness: { status: "fresh" },
+    reporting_weeks: [{ ...week, calendar_week: 2, week_start: second, week_end: end }, { ...week, calendar_week: 1, week_start: first, week_end: second }],
+    cycles: [{ product: "ycrv", product_label: "yCRV", cycle_start: first, cycle_end: end, native_week: 42, history_complete: true, event_count: 2, events }],
+  } }));
+  await page.goto("/reports?view=lockers");
+  const selected = page.getByRole("table", { name: "UTC weeks" }).locator("tr.selected");
+  await selected.getByRole("button", { name: /Deposits for/ }).click();
+  await expect(page.locator(".deposit-event")).toHaveCount(1);
+  await page.getByRole("list", { name: /yLocker rewards/ }).getByRole("button").first().click();
+  await expect(selected).toContainText("Nov 5");
+  await expect(page.locator(".deposit-event")).toHaveCount(0);
+  await page.getByRole("button", { name: "Locker cycles" }).click();
+  await page.getByRole("button", { name: /Deposits for/ }).click();
+  await expect(page.locator(".deposit-event")).toHaveCount(2);
 });
 
 test("Flex keeps newer markets on the same 30-day axis and shows mobile sort values", async ({ page }) => {

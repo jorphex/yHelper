@@ -16,7 +16,7 @@ type ReportResponse = {
   recent?: Array<{
     chain_id: number;
     chain_label?: string | null;
-    block_time: string;
+    block_time: string | null;
     tx_hash: string;
     log_index: number;
     vault_address: string;
@@ -34,6 +34,8 @@ type ReportResponse = {
     refund_assets?: string | null;
   }> | null;
 } | null;
+
+export type Report = NonNullable<NonNullable<ReportResponse>["recent"]>[number];
 
 type ReportQuery = {
   days?: number;

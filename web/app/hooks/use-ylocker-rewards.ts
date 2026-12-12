@@ -72,14 +72,15 @@ export type YlockerRewardsResponse = {
 async function fetchYlockerRewards(signal?: AbortSignal): Promise<YlockerRewardsResponse> {
   return fetchJson<YlockerRewardsResponse>(apiUrl("/ylockers/rewards", {
     product: "all",
-    limit: 12,
+    // A UTC week can span two native cycles. Fetch one extra for the oldest week.
+    limit: 13,
     include_events: true,
   }), { signal });
 }
 
 export function useYlockerRewards() {
   return useQuery({
-    queryKey: ["ylocker-rewards", "all", 12, true],
+    queryKey: ["ylocker-rewards", "all", 13, true],
     queryFn: ({ signal }) => fetchYlockerRewards(signal),
     staleTime: 60_000,
     refetchInterval: 5 * 60_000,
