@@ -9,7 +9,9 @@ import { DataLoadError } from "../components/error-state";
 import { TableSkeleton } from "../components/skeleton";
 import { TableWrap } from "../components/table-wrap";
 import { chartKeyIndex } from "../components/visuals/utils";
-import { formatPct, formatUsd } from "../lib/format";
+import { MarketComparison } from "./market-comparison";
+import { ProductHeader, Stat, ActivityTime } from "../components/product";
+import { formatUsdCompact, formatPct, formatUsd, formatUtcMonthDay, shortTime } from "../lib/format";
 import { replaceQuery } from "../lib/url";
 import {
   useFlexActivity,
@@ -29,21 +31,6 @@ import { FlexPerformance } from "./performance";
 
 const SECTION_IDS = ["flex-markets-title", "flex-performance-title", "flex-activity-title"];
 
-const MARKET_COLUMNS = [
-  { key: "deposits_usd", label: "Deposits", format: formatUsd },
-  { key: "debt_usd", label: "Debt", format: formatUsd },
-  { key: "idle_liquidity_usd", label: "Idle liquidity", card: "Idle liquidity", format: formatUsd },
-  { key: "utilization", label: "Utilization", format: formatPct },
-  { key: "lender_apr", label: "Expected lender APR", card: "Lend APR", format: formatPct },
-  { key: "collateral_apr", label: "7d collateral APR", format: formatPct },
-  { key: "average_borrow_rate", label: "Borrow rate", card: "Borrow rate", format: formatPct },
-] as const;
-type SortKey = typeof MARKET_COLUMNS[number]["key"];
-
-function marketValue(market: FlexMarket, key: SortKey) {
-  return key === "collateral_apr" ? market.collateral_yield?.apr : market.metrics?.[key];
-}
-
 const date = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const dateTime = new Intl.DateTimeFormat("en-US", {
   month: "short",
@@ -58,213 +45,6 @@ const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFra
 const tokenAmount = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 7 });
 const percentagePoints = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 const axisPercent = new Intl.NumberFormat("en-US", { style: "percent", maximumSignificantDigits: 3 });
-
-function MarketTable({ rows, marketHref, selectedAddress }: {
-  rows: FlexMarket[];
-  marketHref: (address: string) => string;
-  selectedAddress?: string;
-}) {
-  const [sort, setSort] = useState<{ key: SortKey; direction: "ascending" | "descending" }>({
-    key: "deposits_usd",
-    direction: "descending",
-  });
-  const ordered = useMemo(() => [...rows].sort((a, b) => {
-    const first = marketValue(a, sort.key), second = marketValue(b, sort.key);
-    if (first === undefined) return second === undefined ? 0 : 1;
-    if (second === undefined) return -1;
-    const delta = first - second;
-    return sort.direction === "ascending" ? delta : -delta;
-  }), [rows, sort]);
-  const toggle = (key: SortKey) => setSort((current) => ({
-    key,
-    direction: current.key === key && current.direction === "descending" ? "ascending" : "descending",
-  }));
-  const cardSort = MARKET_COLUMNS.find(column => column.key === sort.key && !("card" in column));
-  const header = ({ key, label }: typeof MARKET_COLUMNS[number]) => (
-    <th key={key} className="numeric" aria-sort={sort.key === key ? sort.direction : "none"}>
-      <button
-        type="button"
-        className="th-button"
-        aria-label={`Sort by ${label}`}
-        onClick={() => toggle(key)}
-      >
-        {label}{sort.key === key ? <span className="th-indicator" aria-hidden="true">{sort.direction === "ascending" ? "↑" : "↓"}</span> : null}
-      </button>
-    </th>
-  );
-  return (
-    <TableWrap className="flex-market-table-wrap">
-      <label className="flex-market-sort flex-filter">Sort markets
-        <select value={`${sort.key}:${sort.direction}`} onChange={event => {
-          const [key, direction] = event.target.value.split(":") as [SortKey, typeof sort.direction];
-          setSort({ key, direction });
-        }}>
-          {MARKET_COLUMNS.flatMap(column => [
-            <option key={`${column.key}:descending`} value={`${column.key}:descending`}>{"card" in column ? column.card : column.label} · high to low</option>,
-            <option key={`${column.key}:ascending`} value={`${column.key}:ascending`}>{"card" in column ? column.card : column.label} · low to high</option>,
-          ])}
-        </select>
-      </label>
-      <table className="decision-table flex-market-table" aria-labelledby="flex-markets-title">
-        <thead><tr>
-          <th>{flexCopy.markets.headers.market}</th>
-          {MARKET_COLUMNS.map(header)}
-        </tr></thead>
-        <tbody>{ordered.map((market) => {
-          const isSelected = market.addresses.market === selectedAddress;
-          return <tr key={market.addresses.market} className={isSelected ? "is-selected" : undefined} aria-current={isSelected ? "true" : undefined}>
-          <td>
-            <Link className="report-link" href={marketHref(market.addresses.market)}><strong>{market.label}</strong></Link>
-            <small className="flex-market-meta">v{market.contract_version} · <time dateTime={market.deployment_time} title="Deployment date">{date.format(new Date(market.deployment_time))}</time></small>
-            {cardSort ? <small className="flex-card-sort-value">{cardSort.label} {cardSort.format(marketValue(market, cardSort.key))}</small> : null}
-          </td>
-          {MARKET_COLUMNS.map(column => <td key={column.key} className="numeric data-value" data-column={column.key}
-            data-label={"card" in column ? column.card : column.label} data-card={"card" in column || undefined}>
-            <span>{column.format(marketValue(market, column.key))}
-              {column.key === "idle_liquidity_usd" && market.metrics ? <small className="flex-market-unit">{tokenAmount.format(market.metrics.idle_liquidity)} {market.borrow_token.symbol}</small> : null}
-            </span>
-          </td>)}
-        </tr>;
-        })}</tbody>
-      </table>
-    </TableWrap>
-  );
-}
-
-const LOOP_LEVERAGES = [3, 5, 10] as const;
-type LoopSortKey = "equity_apr" | "spread" | "collateral_apr" | "average_borrow_rate" | "payback_days" | "idle_liquidity_usd";
-
-function loopMetrics(market: FlexMarket, leverage: number) {
-  const coll = market.collateral_yield?.apr;
-  const borrow = market.metrics?.average_borrow_rate;
-  const spread = coll != null && borrow != null ? coll - borrow : undefined;
-  const equityApr = coll != null && borrow != null ? leverage * coll - (leverage - 1) * borrow : undefined;
-  // Flex upfront borrow fee is 7 days of interest on the borrowed amount: (leverage - 1) * borrow * (7 / 365).
-  // Daily net equity carry above unlevered collateral is (leverage - 1) * (coll - borrow) / 365.
-  // Payback days = 7 * borrow / (coll - borrow) when spread > 0.
-  const paybackDays = spread != null && borrow != null && spread > 0 ? (7 * borrow) / spread : undefined;
-  return { coll, borrow, spread, equityApr, paybackDays };
-}
-
-function formatPayback(days: number | undefined, spread: number | undefined): string {
-  if (spread != null && spread <= 0) return "Negative carry";
-  if (days === undefined || !Number.isFinite(days)) return "n/a";
-  if (days < 1) return `${(days * 24).toFixed(1)}h`;
-  if (days < 60) return `${days.toFixed(1)}d`;
-  return `${Math.round(days)}d`;
-}
-
-function LoopCarryTable({
-  rows,
-  leverage,
-  marketHref,
-  selectedAddress,
-}: {
-  rows: FlexMarket[];
-  leverage: number;
-  marketHref: (address: string) => string;
-  selectedAddress?: string;
-}) {
-  const [sort, setSort] = useState<{ key: LoopSortKey; direction: "ascending" | "descending" }>({
-    key: "equity_apr",
-    direction: "descending",
-  });
-  const ordered = useMemo(() => [...rows].sort((a, b) => {
-    const ma = loopMetrics(a, leverage);
-    const mb = loopMetrics(b, leverage);
-    const pick = (m: FlexMarket, lm: typeof ma) => {
-      if (sort.key === "equity_apr") return lm.equityApr;
-      if (sort.key === "spread") return lm.spread;
-      if (sort.key === "collateral_apr") return lm.coll;
-      if (sort.key === "average_borrow_rate") return lm.borrow;
-      if (sort.key === "payback_days") return lm.paybackDays;
-      return m.metrics?.idle_liquidity_usd;
-    };
-    const first = pick(a, ma), second = pick(b, mb);
-    if (first === undefined) return second === undefined ? 0 : 1;
-    if (second === undefined) return -1;
-    return sort.direction === "ascending" ? first - second : second - first;
-  }), [rows, leverage, sort]);
-
-  const toggle = (key: LoopSortKey) => setSort((current) => ({
-    key,
-    direction: current.key === key && current.direction === "descending" ? "ascending" : "descending",
-  }));
-
-  const cols: Array<{ key: LoopSortKey; label: string }> = [
-    { key: "equity_apr", label: `Equity APR (${leverage}×)` },
-    { key: "spread", label: "Carry spread" },
-    { key: "collateral_apr", label: "7d collateral APR" },
-    { key: "average_borrow_rate", label: "Borrow rate" },
-    { key: "payback_days", label: "Fee payback" },
-    { key: "idle_liquidity_usd", label: "Idle liquidity" },
-  ];
-
-  return (
-    <TableWrap className="flex-market-table-wrap">
-      <label className="flex-market-sort">Sort markets
-        <select value={`${sort.key}:${sort.direction}`} onChange={event => {
-          const [key, direction] = event.target.value.split(":") as [LoopSortKey, typeof sort.direction];
-          setSort({ key, direction });
-        }}>
-          {cols.flatMap(column => [
-            <option key={`${column.key}:descending`} value={`${column.key}:descending`}>{column.label} · high to low</option>,
-            <option key={`${column.key}:ascending`} value={`${column.key}:ascending`}>{column.label} · low to high</option>,
-          ])}
-        </select>
-      </label>
-      <table className="decision-table flex-market-table" aria-label={`Loop carry comparison at ${leverage}x`}>
-        <thead>
-          <tr>
-            <th>{flexCopy.markets.headers.market}</th>
-            {cols.map(({ key, label }) => (
-              <th key={key} className="numeric" aria-sort={sort.key === key ? sort.direction : "none"}>
-                <button type="button" className="th-button" aria-label={`Sort by ${label}`} onClick={() => toggle(key)}>
-                  {label}{sort.key === key ? <span className="th-indicator" aria-hidden="true">{sort.direction === "ascending" ? "↑" : "↓"}</span> : null}
-                </button>
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {ordered.map((market) => {
-            const { coll, borrow, spread, equityApr, paybackDays } = loopMetrics(market, leverage);
-            const isSelected = market.addresses.market === selectedAddress;
-            return (
-              <tr key={market.addresses.market} className={isSelected ? "is-selected" : undefined} aria-current={isSelected ? "true" : undefined}>
-                <td>
-                  <Link className="report-link" href={marketHref(market.addresses.market)}><strong>{market.label}</strong></Link>
-                  {market.collateral_yield ? (
-                    <small className="flex-market-meta">
-                      {market.collateral_yield.source === "oracle_price" ? "7d oracle return" : "7d share return"}
-                    </small>
-                  ) : null}
-                </td>
-                <td className="numeric data-value" data-column="lender_apr" data-label={`Equity APR (${leverage}×)`} data-card="true">
-                  <span className={equityApr != null ? (equityApr > 0 ? "text-positive" : equityApr < 0 ? "text-negative" : "") : ""}>{formatPct(equityApr)}</span>
-                </td>
-                <td className="numeric data-value" data-column="spread" data-label="Carry spread" data-card="true">
-                  <span className={spread != null ? (spread > 0 ? "text-positive" : spread < 0 ? "text-negative" : "") : ""}>
-                    {spread != null ? `${spread > 0 ? "+" : ""}${(spread * 100).toFixed(2)} pp` : "n/a"}
-                  </span>
-                </td>
-                <td className="numeric data-value" data-column="collateral_apr" data-label="7d collateral APR">{formatPct(coll)}</td>
-                <td className="numeric data-value" data-column="average_borrow_rate" data-label="Borrow rate">{formatPct(borrow)}</td>
-                <td className="numeric data-value" data-column="payback_days" data-label="Fee payback">{formatPayback(paybackDays, spread)}</td>
-                <td className="numeric data-value" data-column="idle_liquidity_usd" data-label="Idle liquidity" data-card="true">
-                  <span>
-                    {formatUsd(market.metrics?.idle_liquidity_usd)}
-                    {market.metrics ? <small className="flex-market-unit">{tokenAmount.format(market.metrics.idle_liquidity)} {market.borrow_token.symbol}</small> : null}
-                  </span>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </TableWrap>
-  );
-}
 
 function MarketPricing({ detail, peg, troveHealth, onInspectEvent }: {
   detail: FlexMarketDetailResponse;
@@ -879,7 +659,7 @@ function EventsSummarySection({
           <div><dt>Largest</dt><dd>{redemptions.largest_debt !== null ? `${compact.format(redemptions.largest_debt)} ${market.borrow_token.symbol}` : "—"}</dd></div>
         </dl>
       </div>
-      <div className="flex-events-summary-card">
+      {liquidations.count === 0 ? <p>No liquidations recorded.</p> : <div className="flex-events-summary-card">
         <div className="flex-events-summary-head">
           <h4>Liquidations</h4>
           {liquidations.count > 0 ? (
@@ -894,9 +674,7 @@ function EventsSummarySection({
             className="flex-events-pill"
             title={liquidations.count > 0 ? `${liquidations.partial_count} partial, ${liquidations.full_count} full liquidations` : undefined}
           >
-            {liquidations.count === 0
-              ? "none yet"
-              : liquidations.full_count === 0
+            {liquidations.full_count === 0
                 ? `${liquidations.partial_count} partial`
                 : liquidations.partial_count === 0
                   ? `${liquidations.full_count} full`
@@ -907,7 +685,7 @@ function EventsSummarySection({
           <div><dt>Debt</dt><dd>{liquidations.count > 0 ? `${compact.format(liquidations.total_debt)} ${market.borrow_token.symbol}` : "0"}</dd></div>
           <div><dt>Seized</dt><dd>{liquidations.count > 0 ? `${compact.format(liquidations.total_collateral)} ${market.collateral_token.symbol}` : "0"}</dd></div>
         </dl>
-      </div>
+      </div>}
     </section>
   );
 }
@@ -1029,7 +807,7 @@ function FlexPageContent() {
   const { history, detail, peg, redemptionPriority, troveHealth } = useFlexMarketData(selected, days);
   const risk = detail.data?.risk;
   const [marketsMode, setMarketsMode] = useState<"overview" | "carry">("overview");
-  const [loopLeverage, setLoopLeverage] = useState<number>(10);
+  const [loopLeverage, setLoopLeverage] = useState(2);
   const [activityMarket, setActivityMarket] = useState("");
   const [activityEvent, setActivityEvent] = useState("");
   const activity = useFlexActivity({ market_address: activityMarket || undefined, event: activityEvent || undefined });
@@ -1090,52 +868,35 @@ function FlexPageContent() {
   if (!showPage) return <DataLoadError onRetry={() => refetch()} />;
 
   return (
-    <div className="flex-page" ref={pageRef}>
-      <section className="page-header page-header-no-border">
-        <h1 className="page-title">{flexCopy.hero.title}<br /><em className="page-title-accent">{flexCopy.hero.accent}</em></h1>
-        <p className="page-description">{flexCopy.hero.blurb}</p>
-        <div className="tab-bar-plain flex-hero-actions">
-          <a href="https://flexmeow.com" target="_blank" rel="noopener noreferrer" className="button button-primary">{flexCopy.hero.officialLink}</a>
-          <nav className="flex-section-jumps" aria-label="Flex sections">
-            <a href="#flex-markets-title">Markets</a>
-            {selected ? <a href="#flex-detail-title">Market detail</a> : null}
-            <a href="#flex-performance-title">Performance</a>
-            <a href="#flex-activity-title">Activity</a>
-          </nav>
+    <div className="flex-page product-view" ref={pageRef}>
+      <ProductHeader title="Flex">
+        {data?.summary && <>
+          <Stat label="Deposits"><span title={formatUsd(data.summary.deposits_usd)}>{formatUsdCompact(data.summary.deposits_usd)}</span></Stat>
+          <Stat label="Borrowed"><span title={formatUsd(data.summary.debt_usd)}>{formatUsdCompact(data.summary.debt_usd)}</span></Stat>
+          <Stat label="Utilization">{formatPct(data.summary.utilization)}</Stat>
+        </>}
+      </ProductHeader>
+      <nav className="product-tabs" aria-label="Flex sections">
+        <button aria-pressed={marketsMode === "overview"} onClick={() => setMarketsMode("overview")}>Markets</button>
+        <button aria-pressed={marketsMode === "carry"} onClick={() => setMarketsMode("carry")}>Loop carry</button>
+        <a href="#flex-activity-title">Activity</a>
+        <a className="product-action" href="https://flexmeow.com" target="_blank" rel="noopener noreferrer">Open Flex ↗</a>
+      </nav>
+      <section className="flex-markets-section" aria-labelledby="flex-markets-title">
+        <div className="product-tools">
+          <h2 id="flex-markets-title" tabIndex={-1} aria-label="Markets">{isLoading ? "Loading…" : active.length} markets</h2>
+          <span>Ethereum{data?.freshness.indexed_through && ` · ${formatUtcMonthDay(data.freshness.indexed_through)}, ${shortTime(data.freshness.indexed_through)}`}</span>
+          {data && data.freshness.data_state !== "ready" && <span>Updates delayed</span>}
+          {marketsMode === "carry" && <div className="switches" role="group" aria-label="Loop leverage">
+            {[2, 3, 5, 10].map(lev => <button key={lev} aria-pressed={loopLeverage === lev} onClick={() => setLoopLeverage(lev)}>{lev}×</button>)}
+          </div>}
         </div>
-        {data?.summary ? (
-          <dl className="flex-stat-grid flex-protocol-strip">
-            <div><dt>Total deposits</dt><dd>{formatUsd(data.summary.deposits_usd)}</dd></div>
-            <div><dt>Total borrowed</dt><dd>{formatUsd(data.summary.debt_usd)}</dd></div>
-            <div><dt>Utilization</dt><dd>{formatPct(data.summary.utilization)}</dd></div>
-            <div><dt>Active markets</dt><dd>{data.summary.markets.active}</dd></div>
-          </dl>
-        ) : null}
-      </section>
-
-      <section className="section section-lg flex-markets-section" aria-labelledby="flex-markets-title">
-        <div className="flex-section-heading">
-          <div><h2 className="card-title" id="flex-markets-title" tabIndex={-1}>{flexCopy.markets.title}</h2><p className="card-description">{flexCopy.markets.description}</p></div>
-          <div className="flex-markets-toolbar">
-            <div className="flex-range-tabs" role="group" aria-label="Markets view">
-              <button type="button" className={`flex-range-tab ${marketsMode === "overview" ? "is-active" : ""}`} aria-pressed={marketsMode === "overview"} onClick={() => setMarketsMode("overview")}>Overview</button>
-              <button type="button" className={`flex-range-tab ${marketsMode === "carry" ? "is-active" : ""}`} aria-pressed={marketsMode === "carry"} onClick={() => setMarketsMode("carry")}>Loop carry</button>
-            </div>
-            {marketsMode === "carry" ? (
-              <>
-                <span className="flex-toolbar-sep" aria-hidden="true" />
-                <div className="flex-range-tabs" role="group" aria-label="Loop leverage">
-                  {LOOP_LEVERAGES.map((lev) => (
-                    <button key={lev} type="button" className={`flex-range-tab ${loopLeverage === lev ? "is-active" : ""}`} aria-pressed={loopLeverage === lev} onClick={() => setLoopLeverage(lev)}>{lev}×</button>
-                  ))}
-                </div>
-              </>
-            ) : null}
-            {data?.freshness.indexed_through ? <p className="flex-market-freshness">{data.freshness.data_state === "ready" ? "Updated" : "Updates delayed. Last indexed"} <time dateTime={data.freshness.indexed_through}>{dateTime.format(new Date(data.freshness.indexed_through))} UTC</time></p> : null}
-          </div>
-        </div>
-        {isLoading && !data ? <TableWrap className="flex-market-table-wrap"><table className="decision-table" aria-labelledby="flex-markets-title"><tbody><TableSkeleton rows={2} columns={MARKET_COLUMNS.length + 1} /></tbody></table></TableWrap> : active.length ? (marketsMode === "overview" ? <MarketTable rows={active} marketHref={marketHref} selectedAddress={selected?.addresses.market} /> : <LoopCarryTable rows={active} leverage={loopLeverage} marketHref={marketHref} selectedAddress={selected?.addresses.market} />) : <p className="muted">{flexCopy.markets.noActive}</p>}
-        <p className="section-note flex-market-note">{marketsMode === "overview" ? "Expected lender APR assumes all debt pays interest. Borrow rate is weighted by outstanding debt." : "Equity APR assumes constant 7d collateral return and current average borrow rate before fees. Fee payback estimates time to recover the 7-day upfront borrow fee from net carry spread."}</p>
+        {active.length ? <MarketComparison key={marketsMode} rows={active} selectedAddress={selectedAddress} marketHref={marketHref} leverage={marketsMode === "carry" ? loopLeverage : undefined} />
+          : !isLoading && <p className="muted">{flexCopy.markets.noActive}</p>}
+        <nav className="product-tools" aria-label="Further analysis">
+          {selected && <a href="#flex-detail-title">Market detail ↓</a>}
+          <a href="#flex-performance-title">Performance ↓</a>
+        </nav>
       </section>
 
       {selected ? <section className="ruled-section flex-detail-section" aria-label={flexCopy.detail.title}>
@@ -1152,8 +913,9 @@ function FlexPageContent() {
         </div>
         {selected.status !== "active" ? <p className="section-note">Historical market · {flexCopy.status[selected.status]} · <Link className="report-link" href={`https://etherscan.io/address/${selected.addresses.market}`} target="_blank" rel="noreferrer">{selected.addresses.market.slice(0, 6)}…{selected.addresses.market.slice(-4)}</Link></p> : null}
         <dl className="flex-stat-grid flex-market-card-details">
-          {MARKET_COLUMNS.filter(column => !("card" in column) && column.key !== "collateral_apr").map(column =>
-            <div key={column.key}><dt>{column.label}</dt><dd>{column.format(marketValue(selected, column.key))}</dd></div>)}
+          <div><dt>Deposits</dt><dd>{formatUsd(selected.metrics?.deposits_usd)}</dd></div>
+          <div><dt>Debt</dt><dd>{formatUsd(selected.metrics?.debt_usd)}</dd></div>
+          <div><dt>Utilization</dt><dd>{formatPct(selected.metrics?.utilization)}</dd></div>
         </dl>
         {risk ? <section className="flex-risk-section" aria-labelledby="flex-risk-title">
           <div className="flex-section-heading"><h3 id="flex-risk-title">{flexCopy.detail.risk.title}</h3><RiskAssessmentLink chainId={1} address={selected.addresses.lender} label={selected.label} /></div>
@@ -1205,7 +967,7 @@ function FlexPageContent() {
         </div>
         <TableWrap className="flex-activity-wrap"><table className="decision-table flex-activity-table" aria-labelledby="flex-activity-title">
           <thead><tr><th>{flexCopy.activity.headers.event}</th>{!activityMarket ? <th>{flexCopy.activity.headers.market}</th> : null}<th className="flex-activity-time">{flexCopy.activity.headers.time}</th><th className="numeric">{flexCopy.activity.headers.amount}</th></tr></thead>
-          <tbody>{activity.isLoading && !activity.data ? <TableSkeleton rows={8} columns={activityMarket ? 3 : 4} /> : activityRows.map((row) => {
+          <tbody>{activity.isLoading && !activity.data ? <TableSkeleton rows={8} columns={activityMarket ? 3 : 4} /> : activityRows.map((row, i) => {
             const event = EVENTS.get(row.event);
             const market = marketByAddress.get(row.market_address);
             const amount = event?.length === 3
@@ -1219,7 +981,7 @@ function FlexPageContent() {
                 </small> : null}
               </td>
               {!activityMarket ? <td className="flex-activity-market">{row.market_label}</td> : null}
-              <td className="flex-activity-time"><Link className="report-link report-link-utility" href={`https://etherscan.io/tx/${row.tx_hash}`} target="_blank" rel="noreferrer" aria-label={flexA11y(flexCopy.accessibility.transaction, { hash: row.tx_hash })}><time dateTime={row.block_time}>{dateTime.format(new Date(row.block_time))} UTC</time></Link></td>
+              <td className="flex-activity-time"><Link className="report-link report-link-utility" href={`https://etherscan.io/tx/${row.tx_hash}`} target="_blank" rel="noreferrer" aria-label={flexA11y(flexCopy.accessibility.transaction, { hash: row.tx_hash })}><ActivityTime value={row.block_time} previous={activityRows[i - 1]?.block_time} /></Link></td>
               <td className="flex-activity-amount numeric data-value">{amount}</td>
             </tr>;
           })}</tbody>

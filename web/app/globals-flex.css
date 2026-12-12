@@ -1,52 +1,12 @@
-.flex-market-table-wrap,
 .flex-activity-wrap {
   margin-top: var(--space-5);
 }
 
-.flex-markets-section {
-  container: flex-markets / inline-size;
-}
-
-.flex-market-table-wrap > .flex-market-sort {
-  display: none;
-}
-
-.flex-market-table :is(th, td) {
-  padding-inline: var(--space-3);
-}
-
-.flex-market-table th {
-  vertical-align: bottom;
-  white-space: normal;
-}
-
-.flex-market-table .th-button {
-  line-height: 1.35;
-  text-align: right;
-  white-space: normal;
-}
-
-.flex-market-table td.numeric {
-  color: var(--text-primary);
-  white-space: nowrap;
-}
-
-.flex-market-table td:first-child {
-  min-width: 150px;
-}
-
-.flex-market-meta,
 .flex-market-unit {
   display: block;
   color: var(--text-tertiary);
   font-size: var(--text-xs);
 }
-
-.flex-market-meta {
-  margin-top: var(--space-1);
-}
-
-.flex-card-sort-value { display: none; }
 
 .flex-section-heading {
   display: flex;
@@ -54,12 +14,6 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-6);
-}
-
-.flex-market-freshness {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
 }
 
 .flex-market-pricing {
@@ -735,61 +689,6 @@
   }
 }
 
-@container flex-markets (max-width: 58rem) {
-  .flex-market-table-wrap { border: 0 !important; }
-  .flex-market-table-wrap:has(> .flex-market-table) { overflow: visible; }
-  .flex-market-table-wrap .flex-market-sort {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1) var(--space-3);
-    max-width: 100%;
-    margin-bottom: var(--space-3);
-  }
-  .flex-market-sort select { flex: auto; width: auto; }
-
-  .flex-market-table { display: block; }
-  .flex-market-table thead { display: none; }
-  .flex-market-table tbody {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
-    column-gap: var(--space-6);
-    border-block-end: 1px solid var(--border-soft);
-  }
-
-  .flex-market-table tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-    gap: var(--space-3) var(--space-4);
-    min-width: 0;
-    padding: var(--space-3) 0;
-    border-block-start: 1px solid var(--border-soft);
-  }
-
-  .flex-market-table td {
-    display: block;
-    min-width: 0;
-    padding: 0 !important;
-    border: 0 !important;
-    overflow-wrap: anywhere;
-  }
-
-  .flex-market-table td:first-child { grid-area: 1 / 1; min-width: 0; }
-  .flex-market-table td:is(:first-child, :last-child) { padding-inline: 0 !important; }
-  .flex-market-table td.numeric { text-align: left; white-space: normal; }
-  .flex-market-table td[data-column="lender_apr"] { grid-area: 1 / 2; text-align: right; }
-  .flex-market-table td[data-column]:not([data-card]),
-  .flex-market-table .flex-market-meta { display: none; }
-  .flex-card-sort-value { display: block; margin-top: var(--space-1); color: var(--text-tertiary); font-size: var(--text-xs); }
-  .flex-market-table td[data-label]::before {
-    display: block;
-    margin-bottom: var(--space-1);
-    color: var(--text-secondary);
-    font: var(--text-xs) / 1.35 var(--font-sans);
-    content: attr(data-label);
-  }
-}
-
 @media (max-width: 768px) {
   .flex-redemption-freshness span + span::before {
     content: none;
@@ -957,60 +856,6 @@
 }
 
 /* Flex UX & data extensions */
-.flex-hero-actions {
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-4) var(--space-6);
-}
-
-.flex-section-jumps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-}
-
-.flex-section-jumps a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  text-decoration: none;
-  padding: 0 var(--space-1);
-  border-bottom: 1px solid transparent;
-}
-
-.flex-section-jumps a:hover,
-.flex-section-jumps a:focus-visible {
-  color: var(--text-primary);
-  border-bottom-color: var(--accent);
-}
-
-.flex-protocol-strip {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin-top: var(--space-6);
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--preview-rule);
-}
-
-.flex-markets-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3) var(--space-4);
-}
-
-.flex-toolbar-sep {
-  width: 1px;
-  height: 18px;
-  background: var(--border-subtle);
-  flex: 0 0 auto;
-}
-
-.flex-market-table tbody tr.is-selected {
-  background: var(--bg-elevated);
-}
-
 .flex-oracle-details {
   display: block;
   margin-top: var(--space-1);
@@ -1413,20 +1258,43 @@
   }
 }
 
-@media (max-width: 900px) {
-  .flex-protocol-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 768px) {
-  .flex-toolbar-sep {
-    display: none;
-  }
-}
-
 @media (max-width: 560px) {
   .flex-events-summary {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.flex-markets-section .product-tools { justify-content: flex-start; }
+.flex-comparison [data-column="spread"] { width: 52%; }
+.flex-comparison td:last-child, .flex-comparison th:last-child { padding-inline: 0 6px; width: 36px; }
+.flex-comparison .expand-toggle { min-width: 32px; }
+.flex-comparison a { text-decoration: none; }
+.flex-comparison .flex-deposits, .flex-comparison .flex-hidden-metric { display: none; }
+.lender-trend, .spread-value { display: flex; justify-content: flex-end; align-items: center; gap: 16px; }
+.lender-trend small { font-family: var(--font-mono); }
+.lender-trend svg { width: clamp(80px, 8vw, 120px); height: 32px; overflow: visible; color: var(--plot); }
+.spread-value { display: grid; grid-template-columns: auto 100px; justify-content: stretch; }
+.spread-scale { position: relative; height: 8px; background: var(--border-subtle); }
+.spread-scale i { position: absolute; top: -6px; height: 20px; width: 1px; background: var(--text-secondary); }
+.spread-scale b { position: absolute; height: 100%; }
+@media (max-width: 1150px) {
+  .flex-comparison.product-table :is(th,td) { padding-inline: 6px; font-size: 13px; }
+}
+@media (max-width: 800px) {
+  .flex-comparison :is([data-column="idle_liquidity_usd"], [data-column="utilization"], [data-column="deposits_usd"], .spread-scale) { display: none; }
+  .flex-comparison .flex-hidden-metric { display: flex; }
+  .flex-comparison .flex-deposits { display: block; }
+  .flex-comparison td:first-child { overflow-wrap: anywhere; }
+  .flex-comparison [data-column="spread"] { width: auto; }
+  .flex-comparison.product-table :is(th,td) { padding-inline: 2px; }
+  .lender-trend { flex-direction: column-reverse; align-items: flex-end; gap: 4px; }
+  .lender-trend svg { width: 76px; height: 20px; }
+  .spread-value { display: block; }
+  .comparison-options.product-tools select { font-size: 14px; min-height: 40px; padding: 0 4px; }
+  .comparison-options > span { order: 3; }
+  .flex-comparison.product-table .expand-toggle { min-width: 26px; }
+  .flex-comparison.product-table td:last-child { width: 26px; }
+}
+
+.flex-toolbar-sep { width: 1px; height: 18px; background: var(--border-subtle); flex: 0 0 auto; }
+@media (max-width: 768px) { .flex-toolbar-sep { display: none; } }
+.flex-markets-section .product-tools a { margin-left: 0; }

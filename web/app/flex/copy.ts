@@ -1,18 +1,5 @@
 export const flexCopy = {
-  hero: {
-    title: "Flex",
-    accent: "Lending markets",
-    blurb: "Rates and capacity on Ethereum.",
-    officialLink: "Open Flex",
-  },
-  markets: {
-    title: "Markets",
-    description: "Active, endorsed markets.",
-    noActive: "No active markets.",
-    headers: {
-      market: "Market",
-    },
-  },
+  markets: { noActive: "No active markets." },
   status: {
     deprecated: "Deprecated",
     unendorsed: "Unendorsed",
@@ -108,7 +95,7 @@ export const flexCopy = {
     loadMore: "Show more activity",
     loadingMore: "Loading more activity",
     headers: {
-      time: "Time",
+      time: "Time · UTC",
       event: "Event",
       market: "Market",
       amount: "Amount",

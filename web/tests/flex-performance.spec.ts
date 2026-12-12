@@ -90,7 +90,7 @@ test("Flex sections own their market and period controls independently", async (
   const performancePeriod = performance.getByRole("group", { name: "Performance period", exact: true });
   const historyPeriod = detail.getByRole("group", { name: "History range", exact: true });
   await marketPicker.waitFor();
-  await expect(page.locator(".flex-page h2")).toHaveText(["Markets", await marketPicker.locator("option:checked").innerText(), "Performance", "Protocol activity"]);
+  await expect(page.locator(".flex-page h2")).toHaveText([(await marketPicker.locator("option").count()) + " markets", await marketPicker.locator("option:checked").innerText(), "Performance", "Protocol activity"]);
   await expect(markets).toContainText("Expected lender APR assumes all debt pays interest.");
   await expect(detail.getByRole("heading", { name: "Market history", level: 3, exact: true })).toBeVisible();
   await expect(detail.getByRole("heading", { name: "Utilization", level: 4, exact: true })).toBeVisible();

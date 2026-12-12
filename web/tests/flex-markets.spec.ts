@@ -32,18 +32,23 @@ test("Flex market links reveal the selected detail and retain periods", async ({
   const open = market.getByRole("link", { name: "siUSD/USDC", exact: true });
   await expect(open).toBeVisible();
   await expect(page).toHaveURL(/market=0x[0-9a-f]{40}#flex-performance-title$/);
-  await expect(market.locator('[data-column="debt_usd"]')).toBeVisible();
+  const details = market.getByRole("button", { name: "Details for siUSD/USDC" });
+  await details.click();
+  const expanded = page.locator(".flex-comparison .expanded-cell");
+  await expect(expanded.getByText("Debt", { exact: true })).toBeVisible();
+  await expect(expanded.getByText("Idle liquidity", { exact: true })).toBeHidden();
   for (const width of [1440, 1024, 720, 390, 320, 361]) {
     await page.setViewportSize({ width, height: 844 });
     await expect.poll(() => page.locator(".flex-market-table-wrap").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   }
   const sort = page.getByLabel("Sort markets");
-  await expect(market.locator('[data-column="debt_usd"]')).toBeHidden();
+  await expect(market.locator('[data-column="idle_liquidity_usd"]')).toBeHidden();
   await page.evaluate(() => document.fonts.ready);
   expect(await clippedOptionLabels(sort)).toEqual([]);
   await sort.selectOption("debt_usd:ascending");
-  await expect(market.locator(".flex-card-sort-value")).toHaveText(/^Debt \$/);
-  await expect(market.locator('[data-label="Idle liquidity"]')).toHaveText(/\$[\d,.]+\s*[\d,.]+ USDC/);
+  await expect(market).toContainText(/Debt \$/);
+  await expect(expanded).toContainText(/Idle liquidity\$[\d,.]+/);
+  await expect(expanded).toContainText(/Idle tokens[\d,.]+ USDC/);
   await open.click();
   await expect(page).toHaveURL(/market=0x[0-9a-f]{40}#flex-detail-title$/);
   expect(new URL(page.url()).searchParams.get("days")).toBe("7");

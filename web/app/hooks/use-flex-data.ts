@@ -321,7 +321,7 @@ function marketResources(address: string | null) {
   };
 }
 
-function marketHistoryOptions(address: string | null, days: FlexPeriod) {
+export function marketHistoryOptions(address: string | null, days: FlexPeriod) {
   return marketOptions<FlexHistoryResponse>(address, "/history", { days, interval: "day" });
 }
 

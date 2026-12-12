@@ -299,6 +299,61 @@ test("WETH capacity follows its asset and lender rates are labelled as expected"
   await expect(page.getByRole("region", { name: "Rates", exact: true }).locator(".flex-chart-axis-inset")).toHaveText(["0%"]);
 });
 
+test("Loop carry compares signed spreads on desktop and keeps exact figures on mobile", async ({ page }) => {
+  const rows = [.07, .02].map((apr, index) => ({
+    status: "active", label: "Pair " + index, addresses: { market: "0x" + String(index + 1).repeat(40) },
+    collateral_yield: { apr }, metrics: { average_borrow_rate: .04, deposits_usd: 100, idle_liquidity: 5, idle_liquidity_usd: 5 },
+    borrow_token: { symbol: "USDC" }, collateral_token: { symbol: "WETH" }, deployment_time: "2026-12-12T06:00:12Z",
+  }));
+  await page.route("**/api/**", route => route.fulfill({ status: 503 }));
+  await page.route("**/api/flex/markets?**", route => route.fulfill({ json: { rows, freshness: { data_state: "ready" } } }));
+  await page.goto("/flex");
+  await page.getByRole("button", { name: "Loop carry" }).click();
+  const table = page.getByRole("table", { name: "Loop carry comparison at 2x" });
+  await expect(table.locator("tbody tr").first()).toContainText("+3.00 pp");
+  await expect(table.locator("tbody tr").first()).toContainText("10.00%");
+  await expect(table.locator("tbody tr").last()).toContainText("−2.00 pp");
+  const marks = table.locator(".spread-scale b");
+  const [positive, negative] = await marks.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect()));
+  expect(positive.left).toBeCloseTo(negative.right, 1);
+  await page.setViewportSize({ width: 320, height: 844 });
+  await expect(marks.first()).toBeHidden();
+  await expect(table.getByText("−2.00 pp")).toBeVisible();
+  await table.getByRole("button", { name: "Details for Pair 1" }).click();
+  await expect(table).toContainText("No payback");
+  await expect(table.locator('tr[aria-current="true"]')).toContainText("Pair 0");
+  await page.getByRole("button", { name: "5×" }).click();
+  await expect(page.getByRole("table", { name: "Loop carry comparison at 5x" })).toContainText("19.00%");
+});
+
+test("Flex keeps newer markets on the same 30-day axis and shows mobile sort values", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  const market = {
+    status: "active", label: "New pair", addresses: { market: address },
+    metrics: { deposits_usd: 100, idle_liquidity_usd: 20, idle_liquidity: 20, utilization: .8, lender_apr: .05 },
+    borrow_token: { symbol: "USDC" }, collateral_token: { symbol: "WETH" }, deployment_time: "2026-12-06T00:00:00Z",
+  };
+  const points = Array.from({ length: 7 }, (_, i) => ({
+    sampled_at: new Date(Date.UTC(2026, 11, 6 + i)).toISOString(), lender_apr: .02 + i * .005,
+  }));
+  await page.route("**/api/**", route => route.fulfill({ status: 503 }));
+  await page.route("**/api/flex/markets?**", route => route.fulfill({ json: { rows: [market], freshness: { data_state: "ready" } } }));
+  await page.route("**/history?**", route => route.fulfill({ json: {
+    points, coverage: { requested_start: "2026-11-12T14:00:00Z", coverage_ratio: 1, expected_points: 7, points: 7 },
+  } }));
+  await page.goto("/flex");
+  const table = page.getByRole("table", { name: "Markets", exact: true });
+  const line = table.locator("polyline");
+  await expect(line).toBeVisible();
+  const fraction = await line.evaluate(el => el.getBoundingClientRect().width / el.closest("svg")!.getBoundingClientRect().width);
+  expect(fraction).toBeCloseTo(6 / 30);
+  await expect(table.getByText("7 samples")).toBeVisible();
+  await page.getByLabel("Sort markets").selectOption("utilization:descending");
+  await expect(table.getByText("Utilization 80.00%")).toBeVisible();
+  await page.getByLabel("Sort markets").selectOption("idle_liquidity_usd:ascending");
+  await expect(table.getByText("Idle liquidity $20")).toBeVisible();
+});
+
 test("Yield changes keeps TVL sorting available on mobile", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 });
   const risers = [1, 2].map(n => ({ ...vault, symbol: "Vault " + n, vault_address: "0x" + String(n).repeat(40), tvl_usd: n * 1e6, delta_apy: .1 / n }));
